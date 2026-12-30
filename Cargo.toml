@@ -1,0 +1,53 @@
+[package]
+name = "capmate"
+version = "0.3.4"
+edition = "2024"
+license = "MIT"
+readme = "README.md"
+description = "Cross-platform local screen/audio recorder with real-time on-device ASR subtitles"
+keywords = ["asr", "whisper", "subtitles", "screen-recording", "gpu"]
+categories = ["multimedia", "gui"]
+
+[features]
+default = []
+vulkan = ["whisper-rs/vulkan"]
+cuda = ["whisper-rs/cuda"]
+openblas = ["whisper-rs/openblas"]
+openmp = ["whisper-rs/openmp"]
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+chrono = "0.4"
+crossbeam-channel = "0.5"
+global-hotkey = "0.11"
+gpui-kit = "1.2"
+gpui-kit-assets = "1.2"
+hound = "3"
+parking_lot = "0.12"
+pinray = "0.2.9"
+capture-system-or-process-audio = "1.4.2"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ffmpeg-sidecar = { version = "2.7", features = ["download_ffmpeg"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+whisper-rs = { version = "0.16.0", features = ["metal"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13.2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = "0.16.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

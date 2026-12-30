@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Capmate logo">
+  <defs>
+    <linearGradient id="capmate-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6C7BFF"/>
+      <stop offset="55%" stop-color="#4E8BFF"/>
+      <stop offset="100%" stop-color="#3DD6C4"/>
+    </linearGradient>
+    <linearGradient id="capmate-bars" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D7F9F3"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#capmate-bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="110" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Open "C" aperture: capture + caption -->
+  <path d="M 346.5 165.5 A 128 128 0 1 0 346.5 346.5" fill="none" stroke="#0B0D13" stroke-width="42" stroke-linecap="round"/>
+  <!-- Audio waveform inside the aperture -->
+  <g fill="url(#capmate-bars)">
+    <rect x="196" y="214" width="22" height="84" rx="11"/>
+    <rect x="235" y="178" width="22" height="156" rx="11"/>
+    <rect x="274" y="204" width="22" height="104" rx="11"/>
+    <rect x="313" y="232" width="22" height="48" rx="11"/>
+  </g>
+  <!-- Subtitle baseline -->
+  <rect x="196" y="350" width="108" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.8"/>
+</svg>

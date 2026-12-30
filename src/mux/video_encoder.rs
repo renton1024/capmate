@@ -1,0 +1,109 @@
+//! Stream captured BGRA frames into FFmpeg's libx264 encoder.
+//! Uses `stream_time_ns` to keep a constant output frame rate, as recommended
+//! by `pinray` (frame delivery is event-driven, not a fixed clock).
+
+use crate::{capture::VideoPacket, config};
+
+use anyhow::{Context, Result};
+use crossbeam_channel::Receiver;
+use ffmpeg_sidecar::command::FfmpegCommand;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    thread::JoinHandle,
+    time::Duration,
+};
+
+pub type EncoderResult = (PathBuf, Option<(u32, u32)>);
+
+pub struct VideoEncoding {
+    pub fps: u32,
+    pub crf: u32,
+    pub preset: String,
+}
+
+pub fn spawn(
+    output: PathBuf,
+    frames: Receiver<VideoPacket>,
+    encoding: VideoEncoding,
+) -> JoinHandle<Result<EncoderResult>> {
+    std::thread::Builder::new()
+        .name("capmate-video-encoder".into())
+        .spawn(move || run(&output, frames, &encoding))
+        .expect("spawn video encoder thread")
+}
+
+fn run(
+    output: &Path,
+    frames: Receiver<VideoPacket>,
+    encoding: &VideoEncoding,
+) -> Result<EncoderResult> {
+    let first = frames.recv_timeout(Duration::from_secs(10))?;
+    let size = (first.width, first.height);
+    if size.0 == 0 || size.1 == 0 {
+        anyhow::bail!("invalid captured frame size");
+    }
+
+    let mut cmd = FfmpegCommand::new_with_path(config::ffmpeg_path());
+    cmd.overwrite()
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            first.pix_fmt,
+            "-s",
+            &format!("{}x{}", size.0, size.1),
+            "-r",
+            &encoding.fps.to_string(),
+            "-i",
+            "pipe:0",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            &encoding.preset,
+            "-crf",
+            &encoding.crf.to_string(),
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(output.as_os_str());
+
+    let mut child = cmd.spawn().context("启动 FFmpeg 视频编码器失败")?;
+    let mut stdin = child.take_stdin().context("FFmpeg 缺少 stdin 管道")?;
+
+    let interval_ns = 1_000_000_000 / u64::from(encoding.fps);
+    let mut next_due_ns: Option<i64> = None;
+    let mut last_frame: Vec<u8> = Vec::new();
+    let mut current = Some(first);
+
+    while let Some(frame) = current {
+        if (frame.width, frame.height) != size {
+            tracing::warn!("ignoring resized frame; keeping original dimensions");
+            current = frames.recv().ok();
+            continue;
+        }
+        let due = next_due_ns.get_or_insert(frame.stream_time_ns);
+        while frame.stream_time_ns >= *due {
+            let pixels = if last_frame.is_empty() {
+                &frame.pixels
+            } else {
+                &last_frame
+            };
+            stdin.write_all(pixels)?;
+            *due += interval_ns as i64;
+        }
+        last_frame = frame.pixels;
+        current = frames.recv().ok();
+    }
+
+    drop(stdin);
+    let status = child.wait()?;
+    if !status.success() {
+        anyhow::bail!("FFmpeg 视频编码失败（退出码 {status:?}）");
+    }
+    Ok((output.to_path_buf(), Some(size)))
+}

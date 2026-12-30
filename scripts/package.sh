@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Build-time packaging: assemble a self-contained Capmate distribution with
+# bundled Whisper/VAD models and the FFmpeg binary. No runtime downloads.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIST="$ROOT/dist"
+PROFILE="${CAPMATE_PROFILE:-release}"
+OS="$(uname -s)"
+EXE=""
+case "$OS" in
+  MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;;
+esac
+BIN="$ROOT/target/$PROFILE/capmate$EXE"
+
+if [ ! -f "$BIN" ]; then
+  echo "Building $PROFILE binary..." >&2
+  (cd "$ROOT" && cargo build --profile "$PROFILE")
+fi
+
+"$ROOT/scripts/fetch-models.sh"
+"$ROOT/scripts/fetch-ffmpeg.sh"
+
+rm -rf "$DIST"
+mkdir -p "$DIST"
+
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n1)"
+if [ -z "$VERSION" ]; then
+  echo "Failed to read version from Cargo.toml" >&2
+  exit 1
+fi
+
+if [ "$OS" = "Darwin" ]; then
+  APP="$DIST/Capmate.app"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/models" "$APP/Contents/Resources/bin"
+  cp "$BIN" "$APP/Contents/MacOS/capmate"
+  cp "$ROOT/resources/models/"* "$APP/Contents/Resources/models/"
+  cp "$ROOT/resources/bin/"* "$APP/Contents/Resources/bin/"
+  if [ -f "$ROOT/assets/AppIcon.icns" ]; then
+    cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+  fi
+  if [ -f "$ROOT/assets/capmate-logo.png" ]; then
+    cp "$ROOT/assets/capmate-logo.png" "$APP/Contents/Resources/logo.png"
+  fi
+  cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Capmate</string>
+  <key>CFBundleIdentifier</key><string>local.capmate.app</string>
+  <key>CFBundleExecutable</key><string>capmate</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSMicrophoneUsageDescription</key><string>Capmate 需要麦克风权限以录制并转写你的声音。</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Capmate 需要屏幕录制权限以采集系统声音与选定屏幕/窗口画面。</string>
+</dict>
+</plist>
+PLIST
+  echo "Packaged: $APP (v$VERSION)"
+else
+  PORTABLE="$DIST/capmate"
+  mkdir -p "$PORTABLE/resources/models" "$PORTABLE/resources/bin"
+  cp "$BIN" "$PORTABLE/"
+  cp "$ROOT/resources/models/"* "$PORTABLE/resources/models/"
+  cp "$ROOT/resources/bin/"* "$PORTABLE/resources/bin/"
+  if [ -f "$ROOT/assets/capmate-logo.png" ]; then
+    cp "$ROOT/assets/capmate-logo.png" "$PORTABLE/logo.png"
+  fi
+  echo "Packaged: $PORTABLE (v$VERSION)"
+fi

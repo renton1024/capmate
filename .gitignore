@@ -1,0 +1,32 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Distribution bundles
+/dist/
+
+# Bundled large binaries (prepared by scripts/fetch-*.sh before packaging)
+/resources/models/*.bin
+/resources/bin/ffmpeg
+/resources/bin/ffmpeg.exe
+
+# Local settings & runtime files
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.local
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Generated binary brand assets (derived from assets/capmate-logo.svg)
+/assets/capmate-logo.png
+/assets/AppIcon.icns
+
+# Internal notes
+*.miora
+
+# WorkBuddy session data
+.workbuddy/
