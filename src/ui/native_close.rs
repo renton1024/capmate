@@ -70,7 +70,7 @@ mod windows {
             let target = unsafe { &*(lparam as *const Vec<u16>) };
             let mut buf = [0u16; 256];
             let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) } as usize;
-            if len > 0 && &buf[..len] == &target[..target.len() - 1] {
+            if len > 0 && buf[..len] == target[..target.len() - 1] {
                 unsafe {
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
@@ -87,7 +87,7 @@ mod windows {
 mod linux {
     use x11rb::{
         connection::Connection,
-        protocol::xproto::{ClientMessageData, ClientMessageEvent, EventMask},
+        protocol::xproto::{ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask},
         wrapper::ConnectionExt,
     };
 
