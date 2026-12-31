@@ -88,7 +88,6 @@ mod linux {
     use x11rb::{
         connection::Connection,
         protocol::xproto::{ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask},
-        wrapper::ConnectionExt,
     };
 
     pub fn close(title: &str) {
