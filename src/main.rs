@@ -44,6 +44,8 @@ fn main() {
                 cx,
             );
             let sink = EventSink::new(cx);
+            // Show the splash before spawning the model-loading ASR thread.
+            ui::open_splash(cx);
             let session = Session::new(sink.clone());
 
             actions::register(cx, session.clone());

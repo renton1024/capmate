@@ -110,8 +110,8 @@ pub fn about_content() -> Div {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(info_row("本地模型", "Whisper-large-v3-turbo (q5_0)"))
-                .child(info_row("字幕引擎", "流式窗口 + LocalAgreement-2"))
+                .child(info_row("本地模型", "Qwen3-ASR-1.7B (Q4_K)"))
+                .child(info_row("字幕引擎", "Silero VAD 语句分段 + 流式推理"))
                 .child(info_row("音视频封装", "内置 FFmpeg · libx264 / AAC"))
                 .child(info_row("界面框架", "Rust · GPUI / gpui-kit"))
                 .child(info_row("开源许可", "MIT License")),

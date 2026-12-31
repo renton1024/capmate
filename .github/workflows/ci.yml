@@ -38,6 +38,9 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Prepare prebuilt ASR runtime
+        run: bash scripts/fetch-libcrispasr.sh
+
       - name: Format check
         run: cargo fmt --all -- --check
 

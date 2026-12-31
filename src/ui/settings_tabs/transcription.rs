@@ -3,7 +3,7 @@
 use super::patch;
 use crate::{
     session::Session,
-    settings::{Settings, SubtitleStyle, TranscriptionLanguage},
+    settings::{Settings, TranscriptionLanguage},
     ui::{settings_controls as ctl, theme},
 };
 use gpui_kit::{component::button::Button, *};
@@ -11,7 +11,6 @@ use gpui_kit_assets::IconName;
 
 pub fn render(session: &Session, s: &Settings) -> Div {
     let lang = session.clone();
-    let style = session.clone();
     let font_minus = session.clone();
     let font_plus = session.clone();
     let visible = session.clone();
@@ -24,7 +23,7 @@ pub fn render(session: &Session, s: &Settings) -> Div {
         .gap_3()
         .child(ctl::section(
             "转写参数",
-            "全部由随应用打包的本地 Whisper-large-v3-turbo 完成",
+            "全部由随应用打包的本地 Qwen3-ASR-1.7B 完成",
             div()
                 .flex()
                 .flex_col()
@@ -46,21 +45,12 @@ pub fn render(session: &Session, s: &Settings) -> Div {
                 )),
         ))
         .child(ctl::section(
-            "悬浮字幕样式",
-            "卡片样式支持拖拽移动；透明背景为纯文字叠加",
+            "悬浮字幕",
+            "仅显示纯文字，直接拖拽字幕文字即可移动位置",
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(ctl::choice_row(
-                    "背景样式",
-                    SubtitleStyle::ALL
-                        .into_iter()
-                        .map(|v| (v, v.label()))
-                        .collect(),
-                    s.subtitle_style,
-                    move |val| patch(&style, |next| next.subtitle_style = val),
-                ))
                 .child(
                     div()
                         .flex()

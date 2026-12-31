@@ -42,6 +42,9 @@ pub struct UiState {
     pub notice: Option<String>,
     pub model_ready: bool,
     pub model_error: Option<String>,
+    pub loading: bool,
+    pub loading_progress: f32,
+    pub loading_status: String,
     pub latency_ms: Option<u64>,
     pub audio_level: f32,
     pub sources: Vec<CaptureOption>,
@@ -76,6 +79,9 @@ impl EventSink {
         let settings = Settings::load();
         let state = UiState {
             status: "正在初始化本地模型…".into(),
+            loading: true,
+            loading_progress: 0.04,
+            loading_status: "正在启动 Capmate…".into(),
             record_video: settings.record_video,
             subtitle_visible: settings.subtitle_visible,
             subtitle_font_size: settings.subtitle_font_size,
@@ -87,15 +93,21 @@ impl EventSink {
         cx.set_global(GlobalUiState(entity.clone()));
         let (tx, rx) = async_channel::unbounded::<UiState>();
         cx.spawn(async move |app| {
-            while let Ok(snapshot) = rx.recv().await {
+            while let Ok(mut snapshot) = rx.recv().await {
+                // Coalesce bursts (audio level + ASR hops) into the freshest
+                // snapshot so the overlay never renders stale intermediate text.
+                while let Ok(next) = rx.try_recv() {
+                    snapshot = next;
+                }
                 app.update(|app| {
-                    // Mark windows dirty before the entity update so its effect
-                    // flush schedules a frame for the new snapshot.
-                    app.refresh_windows();
                     app.update_entity(&entity, |state, cx| {
                         *state = snapshot;
                         cx.notify();
                     });
+                    // Refresh after the entity update: GPUI must see the dirty
+                    // views before scheduling a frame, otherwise the always-on-top
+                    // transparent subtitle window can keep displaying an old frame.
+                    app.refresh_windows();
                 });
             }
         })

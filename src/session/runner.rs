@@ -7,7 +7,7 @@ use crate::{
     config,
     mux::{finalize, video_encoder, wav_writer},
     session::Command,
-    settings::Settings,
+    settings::{AudioSourceMode, Settings},
     state::{EventSink, Phase},
 };
 use anyhow::Result;
@@ -22,8 +22,10 @@ use std::{
 
 pub(super) struct ActiveSession {
     stop: Arc<AtomicBool>,
+    audio_stop: Arc<AtomicBool>,
+    audio_out: Vec<Sender<AudioChunk>>,
     _video_tx: Option<Sender<VideoPacket>>,
-    audio: JoinHandle<Result<()>>,
+    audio: Option<JoinHandle<Result<()>>>,
     wav: Option<JoinHandle<Result<PathBuf>>>,
     video: Option<JoinHandle<Result<()>>>,
     encoder: Option<JoinHandle<Result<video_encoder::EncoderResult>>>,
@@ -44,6 +46,7 @@ impl Runner {
     pub fn handle(&mut self, command: Command) -> Result<()> {
         match command {
             Command::RefreshSources => self.refresh_sources(),
+            Command::OpenSourcePicker => self.refresh_sources_with_prompt(),
             Command::Select(option) => {
                 self.sink.update(|s| s.selected = option);
                 Ok(())
@@ -74,10 +77,14 @@ impl Runner {
                 Ok(())
             }
             Command::UpdateSettings(settings) => {
-                self.sink.apply_settings(settings);
+                let previous = self.sink.settings();
+                self.sink.apply_settings(settings.clone());
                 let _ = self
                     .asr_tx
                     .send(AsrCommand::UpdateSettings(self.sink.settings()));
+                if previous.audio_source != settings.audio_source && self.active.is_some() {
+                    self.restart_audio(settings.audio_source)?;
+                }
                 Ok(())
             }
             Command::ShowNotice(notice) => {
@@ -106,6 +113,33 @@ impl Runner {
         let _ = self
             .asr_tx
             .send(AsrCommand::UpdateSettings(self.sink.settings()));
+    }
+
+    /// Swap audio inputs while a session is running without restarting WAV
+    /// recording or the ASR pipeline. The WAV sender channels stay alive so the
+    /// output file and transcript remain continuous.
+    fn restart_audio(&mut self, mode: AudioSourceMode) -> Result<()> {
+        let sink = self.sink.clone();
+        let ring = self.ring.clone();
+        let Some(active) = self.active.as_mut() else {
+            return Ok(());
+        };
+        active.audio_stop.store(true, Ordering::Relaxed);
+        if let Some(previous) = active.audio.take()
+            && let Err(err) = previous.join().unwrap_or(Ok(()))
+        {
+            tracing::warn!(?err, "previous audio capture ended with error");
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        active.audio = Some(audio_capture::spawn(
+            sink,
+            stop.clone(),
+            ring,
+            active.audio_out.clone(),
+            mode,
+        ));
+        active.audio_stop = stop;
+        Ok(())
     }
 
     pub fn shutdown(&mut self) {
@@ -193,12 +227,15 @@ impl Runner {
         } else {
             None
         };
-        let audio = audio_capture::spawn(
+        let audio_stop = Arc::new(AtomicBool::new(false));
+        let audio_out = if keep_wav { vec![wav_tx] } else { vec![] };
+        let audio = Some(audio_capture::spawn(
             self.sink.clone(),
-            stop.clone(),
+            audio_stop.clone(),
             self.ring.clone(),
-            if keep_wav { vec![wav_tx] } else { vec![] },
-        );
+            audio_out.clone(),
+            settings.audio_source,
+        ));
 
         let (video_thread, encoder, video_tx) = if with_video {
             let (video_tx, video_rx) = bounded::<VideoPacket>(16);
@@ -223,6 +260,8 @@ impl Runner {
 
         self.active = Some(ActiveSession {
             stop,
+            audio_stop,
+            audio_out,
             _video_tx: video_tx,
             audio,
             wav,
@@ -245,9 +284,18 @@ impl Runner {
             s.status = "正在保存录音与转写…".into();
         });
         active.stop.store(true, Ordering::Relaxed);
-        if let Err(err) = active.audio.join().unwrap_or(Ok(())) {
+        active.audio_stop.store(true, Ordering::Relaxed);
+        if let Some(audio) = active.audio.take()
+            && let Err(err) = audio.join().unwrap_or(Ok(()))
+        {
             tracing::warn!(?err, "audio capture ended with error");
+            self.sink.update(|s| {
+                s.error = Some(format!("音频采集失败：{err:#}"));
+            });
         }
+        // The session keeps a clone of the WAV senders so audio input can be
+        // hot-swapped; release them now so the WAV writer sees EOF and exits.
+        active.audio_out.clear();
         if let Some(video_thread) = active.video.take()
             && let Err(err) = video_thread.join().unwrap_or(Ok(()))
         {

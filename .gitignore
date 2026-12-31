@@ -7,6 +7,9 @@
 
 # Bundled large binaries (prepared by scripts/fetch-*.sh before packaging)
 /resources/models/*.bin
+/resources/models/*.gguf
+/resources/lib/
+/resources/.cache/
 /resources/bin/ffmpeg
 /resources/bin/ffmpeg.exe
 

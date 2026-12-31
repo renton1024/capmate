@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/resources/models"
-WHISPER_BASE="https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
+ASR_BASE="https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF/resolve/main"
 VAD_BASE="https://huggingface.co/ggml-org/whisper-vad/resolve/main"
 mkdir -p "$DEST"
 
@@ -24,5 +24,5 @@ fetch() {
   echo "[done] $name ($(stat -f%z "$target" 2>/dev/null || stat -c%s "$target") bytes)"
 }
 
-fetch "$WHISPER_BASE/ggml-large-v3-turbo-q5_0.bin" "ggml-large-v3-turbo-q5_0.bin" "574041195"
+fetch "$ASR_BASE/qwen3-asr-1.7b-q4_k.gguf" "qwen3-asr-1.7b-q4_k.gguf" "1607208832"
 fetch "$VAD_BASE/ggml-silero-v5.1.2.bin" "ggml-silero-v5.1.2.bin" "885098"

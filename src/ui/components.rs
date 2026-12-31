@@ -2,22 +2,6 @@
 
 use crate::ui::theme;
 use gpui_kit::*;
-use gpui_kit_assets::IconName;
-
-pub fn icon_badge(icon: IconName, fg: u32, bg: u32, size: f32) -> Div {
-    let box_size = size + 14.0;
-    div()
-        .w(px(box_size))
-        .h(px(box_size))
-        .rounded(px(box_size / 2.6))
-        .bg(rgb(bg))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(size))
-        .text_color(rgb(fg))
-        .child(icon)
-}
 
 pub fn pill(label: impl Into<String>, fg: u32, bg: u32) -> Div {
     div()

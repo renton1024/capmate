@@ -11,6 +11,10 @@ use gpui_kit::{
 };
 use gpui_kit_assets::IconName;
 
+pub fn height(expanded: bool) -> f32 {
+    if expanded { 150. } else { 34. }
+}
+
 pub fn transcript(session: &Session, state: &UiState) -> Div {
     if state.transcript_collapsed {
         return collapsed(session, state);
@@ -21,8 +25,8 @@ pub fn transcript(session: &Session, state: &UiState) -> Div {
 fn collapsed(session: &Session, state: &UiState) -> Div {
     let toggle = session.clone();
     components::card()
+        .h(px(height(false)))
         .px_3()
-        .py_2()
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -106,11 +110,11 @@ fn expanded(session: &Session, state: &UiState) -> Div {
     }
 
     components::card()
+        .h(px(height(true)))
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap_2()
-        .flex_1()
-        .min_h(px(120.))
         .p_3()
         .child(
             div()

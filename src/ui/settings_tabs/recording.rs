@@ -3,7 +3,7 @@
 use super::patch;
 use crate::{
     session::Session,
-    settings::Settings,
+    settings::{AudioSourceMode, Settings},
     ui::{settings_controls as ctl, theme},
 };
 use gpui_kit::{prelude::FluentBuilder, *};
@@ -20,6 +20,11 @@ pub fn render(session: &Session, s: &Settings) -> Div {
         .flex()
         .flex_col()
         .gap_3()
+        .child(ctl::section(
+            "录音音源",
+            "自动跟随系统默认设备；勾选要录制的声音来源，录制中切换立即生效",
+            audio_options(session, s.audio_source),
+        ))
         .child(ctl::section(
             "录屏模式",
             "每次开始录屏前需手动选择要录制的屏幕或窗口",
@@ -88,4 +93,34 @@ pub fn render(session: &Session, s: &Settings) -> Div {
                     move |val| patch(&preset, |next| next.video_preset = val),
                 )),
         ))
+}
+
+const AUDIO_SOURCE_IDS: [&str; 3] = [
+    "audio-source-all",
+    "audio-source-system",
+    "audio-source-mic",
+];
+
+fn audio_options(session: &Session, current: AudioSourceMode) -> Div {
+    let mut options = div().flex().flex_shrink_0().flex_col().gap_2();
+    for (idx, mode) in AudioSourceMode::ALL.iter().enumerate() {
+        options = options.child(audio_option(session, *mode, AUDIO_SOURCE_IDS[idx], current));
+    }
+    options
+}
+
+fn audio_option(
+    session: &Session,
+    mode: AudioSourceMode,
+    id: &'static str,
+    current: AudioSourceMode,
+) -> impl IntoElement {
+    let apply = session.clone();
+    ctl::check_row(
+        id,
+        mode.label(),
+        mode.hint(),
+        current == mode,
+        move |_, _, _| patch(&apply, |next| next.audio_source = mode),
+    )
 }

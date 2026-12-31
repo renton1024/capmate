@@ -1,12 +1,11 @@
-//! Always-on-top transparent subtitle overlay with card / borderless styles.
+//! Always-on-top text-only subtitle overlay. No card, no background, no border:
+//! only the subtitle glyphs are painted. Drag the text itself to move it.
 
 use crate::{
-    settings::SubtitleStyle,
     state::{GlobalUiState, UiState},
-    ui::{SessionHandle, drag, theme},
+    ui::{SessionHandle, drag, native_close, theme},
 };
 use gpui_kit::*;
-use gpui_kit_assets::IconName;
 
 pub fn open(cx: &mut App, _handle: SessionHandle) {
     let bounds = subtitle_bounds(cx);
@@ -20,12 +19,11 @@ pub fn open(cx: &mut App, _handle: SessionHandle) {
         is_resizable: false,
         is_movable: true,
         is_minimizable: false,
+        app_owns_titlebar_drag: true,
         ..Default::default()
     };
-    // Open a plain GPUI window rather than gpui_kit::open_window. The latter
-    // mounts gpui_component's Root plugin, which forces an opaque theme
-    // background and window border onto every window, turning the overlay into
-    // a solid black bar.
+    // Plain GPUI window: gpui_kit::open_window mounts gpui_component's Root
+    // plugin, which forces an opaque theme background onto every window.
     cx.open_window(options, |_, cx| cx.new(SubtitleOverlay::new))
         .detach_and_log_err(cx);
 }
@@ -52,80 +50,66 @@ fn subtitle_bounds(cx: &App) -> Bounds<Pixels> {
 
 struct SubtitleOverlay {
     state: Entity<UiState>,
+    shadow_disabled: bool,
 }
 
 impl SubtitleOverlay {
     fn new(cx: &mut Context<Self>) -> Self {
         let state = cx.global::<GlobalUiState>().0.clone();
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state }
+        Self {
+            state,
+            shadow_disabled: false,
+        }
     }
 }
 
 impl Render for SubtitleOverlay {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The native NSWindow exists by the first render. Remove its shadow
+        // once so the overlay is literally just floating text, no rectangle.
+        if !self.shadow_disabled {
+            self.shadow_disabled = true;
+            native_close::disable_shadow_for_untitled();
+        }
         let state = self.state.read(cx).clone();
         let text = state.subtitle.trim();
         if !state.subtitle_visible || text.is_empty() {
             return div().size_full();
         }
-        let content = match state.settings.subtitle_style {
-            // Only the opaque card style is draggable; transparent mode stays
-            // click-through friendly with no drag handle.
-            SubtitleStyle::Card => drag::draggable(card_style(&state, text)),
-            SubtitleStyle::Transparent => transparent_style(&state, text),
-        };
         div()
             .size_full()
             .flex()
             .items_end()
             .justify_center()
             .pb_6()
-            .child(content)
+            // Dragging the text itself moves the always-on-top overlay.
+            .child(drag::draggable(subtitle_lines(&state)))
     }
 }
 
-fn card_style(state: &UiState, text: &str) -> Div {
-    div()
-        .max_w(px(880.))
-        .px_6()
-        .py_3()
-        .rounded(px(18.))
-        .bg(rgba(theme::OVERLAY_BG))
-        .border_1()
-        .border_color(rgba(theme::OVERLAY_BORDER))
+/// Text only: no background, no border, no shadow, no padding. Reserve two
+/// lines of height so short sentences never make the text jump vertically.
+fn subtitle_lines(state: &UiState) -> Div {
+    let mut lines = div()
         .flex()
         .flex_col()
         .gap_1()
-        .cursor_grab()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1_5()
-                .text_xs()
-                .text_color(rgb(theme::CYAN))
-                .child(IconName::Captions)
-                .child("实时字幕"),
-        )
-        .child(
+        .min_h(px(state.subtitle_font_size * 2.6))
+        .justify_end()
+        .cursor_grab();
+    for line in state.subtitle.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        lines = lines.child(
             div()
                 .text_size(px(state.subtitle_font_size))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(theme::TEXT))
-                .child(text.to_string()),
-        )
-}
-
-fn transparent_style(state: &UiState, text: &str) -> Div {
-    // No card, no border, no background, no shadow: the overlay window is
-    // completely transparent and only the subtitle glyphs are painted.
-    div()
-        .max_w(px(900.))
-        .px_3()
-        .py_1()
-        .text_size(px(state.subtitle_font_size))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(0xFFFFFF))
-        .child(text.to_string())
+                .child(line.to_string()),
+        );
+    }
+    lines
 }

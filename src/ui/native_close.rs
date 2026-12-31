@@ -17,11 +17,30 @@ pub fn close_window_by_title(title: &str) {
     let _ = title;
 }
 
+/// Remove the native window shadow (and its faint rounded outline) from the
+/// untitled transparent subtitle overlay so only the painted text remains.
+pub fn disable_shadow_for_untitled() {
+    #[cfg(target_os = "macos")]
+    macos::disable_shadow_for_untitled();
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use objc2::{class, msg_send, runtime::AnyObject};
 
     pub fn close(title: &str) {
+        for_each_window(Some(title), |win| unsafe {
+            let _: () = msg_send![win, close];
+        });
+    }
+
+    pub fn disable_shadow_for_untitled() {
+        for_each_window(Some(""), |win| unsafe {
+            let _: () = msg_send![win, setHasShadow: false];
+        });
+    }
+
+    fn for_each_window(match_title: Option<&str>, f: impl Fn(*mut AnyObject)) {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             if app.is_null() {
@@ -35,16 +54,18 @@ mod macos {
             for i in 0..count {
                 let win: *mut AnyObject = msg_send![windows, objectAtIndex: i];
                 let ns_title: *mut AnyObject = msg_send![win, title];
-                if ns_title.is_null() {
-                    continue;
-                }
-                let cstr: *const std::ffi::c_char = msg_send![ns_title, UTF8String];
-                if cstr.is_null() {
-                    continue;
-                }
-                let found = std::ffi::CStr::from_ptr(cstr).to_string_lossy();
-                if found == title {
-                    let _: () = msg_send![win, close];
+                let found = if ns_title.is_null() {
+                    std::borrow::Cow::Borrowed("")
+                } else {
+                    let cstr: *const std::ffi::c_char = msg_send![ns_title, UTF8String];
+                    if cstr.is_null() {
+                        std::borrow::Cow::Borrowed("")
+                    } else {
+                        std::ffi::CStr::from_ptr(cstr).to_string_lossy()
+                    }
+                };
+                if match_title.is_none_or(|wanted| found == wanted) {
+                    f(win);
                 }
             }
         }

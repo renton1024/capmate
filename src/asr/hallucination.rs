@@ -1,9 +1,9 @@
-//! Guard against Whisper's hallucinated captions on non-speech audio.
+//! Guard against hallucinated captions and degenerate repetition loops.
 //!
-//! Large Whisper models are prone to inventing filler phrases ("Thank you for
+//! Large speech models are prone to inventing filler phrases ("Thank you for
 //! watching", "字幕", "请订阅", repeated punctuation) when fed music, room tone
-//! or UI sound effects. These cheap checks reject that output before it ever
-//! reaches the subtitle overlay or the saved transcript.
+//! or UI sound effects, and can fall into token loops on long audio. These cheap
+//! checks reject that output before it reaches the overlay or the transcript.
 
 const FILLER_PHRASES: &[&str] = &[
     "thank you for watching",
@@ -40,7 +40,7 @@ const FILLER_PHRASES: &[&str] = &[
     "♫",
 ];
 
-/// Reject obviously hallucinated or degenerate Whisper output.
+/// Reject obviously hallucinated or degenerate ASR output.
 pub fn is_suspicious(text: &str) -> bool {
     let normalized: String = text
         .chars()
@@ -72,7 +72,7 @@ pub fn is_suspicious(text: &str) -> bool {
     cjk > 120 || other > 220
 }
 
-/// Detect Whisper's repetition-loop failure mode ("第一,第一,第一,..." or
+/// Detect autoregressive repetition loops ("第一,第一,第一,..." or
 /// a phrase repeated many times in one short window).
 fn has_repetition(normalized: &str) -> bool {
     let chars: Vec<char> = normalized.chars().collect();

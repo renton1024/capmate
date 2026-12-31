@@ -1,0 +1,5 @@
+# Point crispasr-sys at the pre-built, platform-specific libcrispasr directory.
+# Prepared by scripts/fetch-libcrispasr.sh before building; can be overridden
+# with CRISPASR_LIB_DIR in the environment.
+[env]
+CRISPASR_LIB_DIR = { value = "resources/lib", relative = true }

@@ -132,9 +132,10 @@ jobs:
         with:
           key: ${{ matrix.platform }}
 
-      - name: Prepare bundled assets (models + FFmpeg)
+      - name: Prepare bundled assets (models + ASR runtime + FFmpeg)
         run: |
           bash scripts/fetch-models.sh
+          bash scripts/fetch-libcrispasr.sh
           bash scripts/fetch-ffmpeg.sh
 
       - name: Verify formatting, lints, and tests

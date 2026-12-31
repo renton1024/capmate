@@ -7,22 +7,40 @@ use std::path::PathBuf;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Which audio inputs are captured, mixed, recorded, and sent to local ASR.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum SubtitleStyle {
-    /// Rounded translucent caption card with a small header.
+pub enum AudioSourceMode {
+    /// Microphone + system playback mixed into one chronological stream.
     #[default]
-    Card,
-    /// Borderless, fully transparent overlay with text only.
-    Transparent,
+    All,
+    /// Only audio currently playing through the system output.
+    SystemOnly,
+    /// Only the microphone input.
+    MicOnly,
 }
 
-impl SubtitleStyle {
-    pub const ALL: [Self; 2] = [Self::Card, Self::Transparent];
+impl AudioSourceMode {
+    pub const ALL: [Self; 3] = [Self::All, Self::SystemOnly, Self::MicOnly];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Card => "悬浮卡片",
-            Self::Transparent => "透明背景",
+            Self::All => "全都录制",
+            Self::SystemOnly => "仅录制系统播放中的声音",
+            Self::MicOnly => "仅录制麦克风声音",
+        }
+    }
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::All => "麦克风 + 系统播放声音自动混音",
+            Self::SystemOnly => "只采集正在播放的系统音频，不含麦克风",
+            Self::MicOnly => "只采集麦克风，不含系统播放声音",
+        }
+    }
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::SystemOnly => "系统",
+            Self::MicOnly => "麦克风",
         }
     }
 }
@@ -64,6 +82,7 @@ pub struct Settings {
     pub save_transcript: bool,
 
     // Recording parameters
+    pub audio_source: AudioSourceMode,
     pub record_video: bool,
     pub video_fps: u32,
     pub video_crf: u32,
@@ -72,7 +91,6 @@ pub struct Settings {
     // Transcription & subtitle parameters
     pub language: TranscriptionLanguage,
     pub asr_threads: usize,
-    pub subtitle_style: SubtitleStyle,
     pub subtitle_font_size: f32,
     pub subtitle_visible: bool,
 
@@ -87,13 +105,13 @@ impl Default for Settings {
             save_audio: true,
             save_video: true,
             save_transcript: true,
+            audio_source: AudioSourceMode::All,
             record_video: false,
             video_fps: crate::config::VIDEO_FPS,
             video_crf: 23,
             video_preset: "ultrafast".into(),
             language: TranscriptionLanguage::Zh,
             asr_threads: 4,
-            subtitle_style: SubtitleStyle::Transparent,
             subtitle_font_size: 26.0,
             subtitle_visible: true,
             transcript_collapsed: false,
@@ -188,7 +206,6 @@ mod tests {
             video_fps: 999,
             asr_threads: 0,
             subtitle_font_size: 200.0,
-            subtitle_style: SubtitleStyle::Transparent,
             ..Default::default()
         };
         s.clamp();
@@ -197,6 +214,23 @@ mod tests {
         assert_eq!(s.subtitle_font_size, 48.0);
         let json = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.subtitle_style, SubtitleStyle::Transparent);
+        assert_eq!(back.audio_source, AudioSourceMode::All);
+    }
+
+    #[test]
+    fn audio_source_roundtrip_and_legacy_default() {
+        for mode in AudioSourceMode::ALL {
+            let s = Settings {
+                audio_source: mode,
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            let back: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.audio_source, mode);
+        }
+        // Settings files written before audio_source existed default to All.
+        let legacy = r#"{"save_audio":true,"record_video":false}"#;
+        let back: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(back.audio_source, AudioSourceMode::All);
     }
 }

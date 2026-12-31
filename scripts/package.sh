@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build-time packaging: assemble a self-contained Capmate distribution with
-# bundled Whisper/VAD models and the FFmpeg binary. No runtime downloads.
+# bundled Qwen3-ASR-1.7B / Silero VAD models, CrispASR native runtime and the
+# FFmpeg binary. No runtime downloads.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,6 +20,7 @@ if [ ! -f "$BIN" ]; then
 fi
 
 "$ROOT/scripts/fetch-models.sh"
+"$ROOT/scripts/fetch-libcrispasr.sh"
 "$ROOT/scripts/fetch-ffmpeg.sh"
 
 rm -rf "$DIST"
@@ -32,10 +34,11 @@ fi
 
 if [ "$OS" = "Darwin" ]; then
   APP="$DIST/Capmate.app"
-  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/models" "$APP/Contents/Resources/bin"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/models" "$APP/Contents/Resources/bin" "$APP/Contents/Frameworks"
   cp "$BIN" "$APP/Contents/MacOS/capmate"
-  cp "$ROOT/resources/models/"* "$APP/Contents/Resources/models/"
+  cp "$ROOT/resources/models/qwen3-asr-1.7b-q4_k.gguf" "$ROOT/resources/models/ggml-silero-v5.1.2.bin" "$APP/Contents/Resources/models/"
   cp "$ROOT/resources/bin/"* "$APP/Contents/Resources/bin/"
+  cp -a "$ROOT/resources/lib/." "$APP/Contents/Frameworks/"
   if [ -f "$ROOT/assets/AppIcon.icns" ]; then
     cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
   fi
@@ -55,6 +58,7 @@ if [ "$OS" = "Darwin" ]; then
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSMicrophoneUsageDescription</key><string>Capmate 需要麦克风权限以录制并转写你的声音。</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Capmate 需要系统音频录制权限以采集正在播放的声音。</string>
   <key>NSScreenCaptureUsageDescription</key><string>Capmate 需要屏幕录制权限以采集系统声音与选定屏幕/窗口画面。</string>
 </dict>
 </plist>
@@ -62,10 +66,15 @@ PLIST
   echo "Packaged: $APP (v$VERSION)"
 else
   PORTABLE="$DIST/capmate"
-  mkdir -p "$PORTABLE/resources/models" "$PORTABLE/resources/bin"
+  mkdir -p "$PORTABLE/resources/models" "$PORTABLE/resources/bin" "$PORTABLE/lib"
   cp "$BIN" "$PORTABLE/"
-  cp "$ROOT/resources/models/"* "$PORTABLE/resources/models/"
+  cp "$ROOT/resources/models/qwen3-asr-1.7b-q4_k.gguf" "$ROOT/resources/models/ggml-silero-v5.1.2.bin" "$PORTABLE/resources/models/"
   cp "$ROOT/resources/bin/"* "$PORTABLE/resources/bin/"
+  cp -a "$ROOT/resources/lib/." "$PORTABLE/lib/"
+  # Windows DLL loader searches the executable's directory.
+  if [ "$EXE" = ".exe" ]; then
+    find "$ROOT/resources/lib" -maxdepth 1 -type f -name '*.dll' -exec cp -f {} "$PORTABLE/" \;
+  fi
   if [ -f "$ROOT/assets/capmate-logo.png" ]; then
     cp "$ROOT/assets/capmate-logo.png" "$PORTABLE/logo.png"
   fi

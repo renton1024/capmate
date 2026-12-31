@@ -4,7 +4,8 @@
 //! this via `cargo test eval_fixtures -- --nocapture`; otherwise it is a no-op.
 
 use crate::{asr::stream::StreamingAsr, config, settings::Settings};
-use std::path::Path;
+use crispasr::Session;
+use std::{path::Path, time::Instant};
 
 #[test]
 fn eval_fixtures() {
@@ -17,9 +18,9 @@ fn eval_fixtures() {
             .with_test_writer()
             .try_init();
     }
-    let (whisper, vad) = config::ensure_bundled_models().expect("bundled models");
+    let (asr_model, vad) = config::ensure_bundled_models().expect("bundled models");
     let settings = Settings::default();
-    let mut asr = StreamingAsr::load(&whisper, &vad, &settings).expect("load ASR");
+    let mut asr = StreamingAsr::load(&asr_model, &vad, &settings).expect("load ASR");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("read eval dir")
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -61,60 +62,38 @@ fn eval_fixtures() {
 
 #[test]
 fn probe_chunks() {
-    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     let Ok(wav) = std::env::var("CAPMATE_ASR_PROBE_WAV") else {
         return;
     };
-    let (whisper, _) = config::ensure_bundled_models().expect("bundled models");
-    let mut gpu = WhisperContextParameters::default();
-    gpu.flash_attn(true);
-    let ctx = WhisperContext::new_with_params(&whisper, gpu).expect("load whisper");
+    let (model, _) = config::ensure_bundled_models().expect("bundled models");
+    let session = Session::open_with_backend(&model.to_string_lossy(), config::ASR_BACKEND, 6)
+        .expect("load Qwen3-ASR");
     let pcm48 = read_wav_48k_mono(Path::new(&wav));
     let pcm16: Vec<f32> = pcm48
         .chunks_exact(3)
         .map(|t| (t[0] + t[1] + t[2]) / 3.0)
         .collect();
-    let configs: &[(&str, usize, bool, f32, bool)] = &[
-        ("8s_ts_fb", 8, false, 0.2, true),
-        ("8s_nt_fb", 8, true, 0.2, true),
-        ("10s_ts_fb", 10, false, 0.2, true),
-        ("10s_nt_fb", 10, true, 0.2, true),
-        ("12s_ts_fb", 12, false, 0.2, true),
-        ("8s_ts_nofb", 8, false, 0.0, true),
-    ];
-    for &(label, secs, no_ts, temp_inc, no_ctx) in configs {
+    for secs in [4, 8, 11, 16] {
         let step = secs * 16_000;
-        println!("=== {label} ===");
+        println!("=== {secs}s window ===");
         for (i, chunk) in pcm16.chunks(step).enumerate() {
-            let mut state = ctx.create_state().expect("create state");
-            let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-            params.set_language(Some("zh"));
-            params.set_n_threads(6);
-            params.set_audio_ctx(512);
-            params.set_single_segment(true);
-            params.set_no_timestamps(no_ts);
-            params.set_no_context(no_ctx);
-            params.set_suppress_nst(true);
-            params.set_temperature(0.0);
-            params.set_temperature_inc(temp_inc);
-            params.set_print_progress(false);
-            params.set_print_realtime(false);
-            params.set_print_timestamps(false);
-            params.set_print_special(false);
-            let t = std::time::Instant::now();
-            state.full(params, chunk).expect("decode");
-            let mut text = String::new();
-            for j in 0..state.full_n_segments() {
-                if let Some(seg) = state.get_segment(j) {
-                    text.push_str(&seg.to_str_lossy().expect("segment text"));
-                }
-            }
+            let t = Instant::now();
+            let text = session
+                .transcribe_with_language(chunk, Some("zh"))
+                .map(|segs| {
+                    segs.iter()
+                        .map(|s| s.text.trim())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("")
+                })
+                .unwrap_or_else(|err| format!("ERR: {err}"));
             println!(
-                "CHUNK {} {} {}ms => {}",
+                "CHUNK {} {}s {}ms => {}",
                 i,
-                label,
+                secs,
                 t.elapsed().as_millis(),
-                text.trim()
+                text
             );
         }
     }
@@ -122,7 +101,7 @@ fn probe_chunks() {
 
 #[test]
 fn probe_vad() {
-    use crate::{asr::vad::SpeechGate, config};
+    use crate::asr::vad::SpeechGate;
     let Ok(dir) = std::env::var("CAPMATE_ASR_EVAL_DIR") else {
         return;
     };
@@ -160,65 +139,41 @@ fn probe_vad() {
 
 #[test]
 fn probe_decode() {
-    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     let Ok(dir) = std::env::var("CAPMATE_ASR_EVAL_DIR") else {
         return;
     };
-    let (whisper, _) = config::ensure_bundled_models().expect("bundled models");
-    let mut gpu = WhisperContextParameters::default();
-    gpu.flash_attn(true);
-    let ctx = WhisperContext::new_with_params(&whisper, gpu).expect("load whisper");
+    let (model, _) = config::ensure_bundled_models().expect("bundled models");
+    let session = Session::open_with_backend(&model.to_string_lossy(), config::ASR_BACKEND, 6)
+        .expect("load Qwen3-ASR");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("read eval dir")
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "wav"))
         .collect();
     files.sort();
-    let configs: &[(&str, i32, bool, f32)] = &[
-        ("cur512_ts_fb", 512, false, 0.2),
-        ("512_nt", 512, true, 0.0),
-        ("1024_nt", 1024, true, 0.0),
-        ("1500_nt", 1500, true, 0.0),
-        ("1024_nt_nc", 1024, true, 0.0),
-    ];
     for path in files {
         let pcm48 = read_wav_48k_mono(&path);
         let pcm16: Vec<f32> = pcm48
             .chunks_exact(3)
             .map(|t| (t[0] + t[1] + t[2]) / 3.0)
             .collect();
-        for &(label, audio_ctx, no_timestamps, temp_inc) in configs {
-            let mut state = ctx.create_state().expect("create state");
-            let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-            params.set_language(Some("zh"));
-            params.set_n_threads(6);
-            params.set_audio_ctx(audio_ctx);
-            params.set_single_segment(true);
-            params.set_no_timestamps(no_timestamps);
-            params.set_no_context(label.ends_with("_nc"));
-            params.set_temperature(0.0);
-            params.set_temperature_inc(temp_inc);
-            params.set_print_progress(false);
-            params.set_print_realtime(false);
-            params.set_print_timestamps(false);
-            params.set_print_special(false);
-            let start = std::time::Instant::now();
-            state.full(params, &pcm16).expect("decode");
-            let ms = start.elapsed().as_millis();
-            let mut text = String::new();
-            for i in 0..state.full_n_segments() {
-                if let Some(seg) = state.get_segment(i) {
-                    text.push_str(&seg.to_str_lossy().expect("segment text"));
-                }
-            }
-            println!(
-                "PROBE {} {} {}ms => {}",
-                path.file_name().unwrap_or_default().to_string_lossy(),
-                label,
-                ms,
-                text.trim()
-            );
-        }
+        let start = Instant::now();
+        let text = session
+            .transcribe_with_language(&pcm16, Some("zh"))
+            .map(|segs| {
+                segs.iter()
+                    .map(|s| s.text.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_else(|err| format!("ERR: {err}"));
+        println!(
+            "PROBE {} {}ms => {}",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            start.elapsed().as_millis(),
+            text
+        );
     }
 }
 

@@ -1,10 +1,12 @@
-//! Utterance-scoped streaming ASR on top of whisper-rs (whisper.cpp).
+//! Utterance-scoped streaming ASR on top of CrispASR's Qwen3-ASR-1.7B backend.
 //!
-//! Whisper is trained on long audio windows; feeding isolated 2-3 s slices
-//! produces unstable hypotheses and drops characters. Instead:
-//! * Silero VAD delimits utterances and suppresses music, system sounds and
-//!   room noise before Whisper ever runs.
-//! * Every 0.5 s hop decodes the growing utterance (up to 11 s trailing
+//! Qwen3-ASR is an audio-encoder + Qwen3 LLM speech recogniser trained on long
+//! audio windows; feeding isolated 2-3 s slices produces unstable hypotheses
+//! and drops characters. Instead:
+//! * Silero VAD decides when an utterance starts and ends, while every frame
+//!   inside an utterance is kept (including short pauses and soft syllables)
+//!   so streaming never swallows words.
+//! * Every 0.5 s hop decodes the growing utterance (up to 10 s trailing
 //!   context) and publishes the current hypothesis as the live subtitle.
 //! * Only the authoritative decode at a natural pause or end of speech is
 //!   committed to the transcript. Live drafts never enter saved text, so
@@ -15,20 +17,30 @@ use crate::{
     settings::Settings,
     state::Segment,
 };
-use anyhow::{Context, Result};
+use anyhow::{Result, anyhow};
+use crispasr::Session;
 use std::{path::Path, time::Instant};
-use whisper_rs::{
-    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
-};
 
 const RATE: u32 = 16_000;
 const HOP_SEC: f64 = 0.5;
 const HOP_SAMPLES: usize = (RATE as f64 * HOP_SEC) as usize;
-const CONTEXT_SEC: f64 = 11.0;
+const CONTEXT_SEC: f64 = 10.0;
 const CONTEXT_SAMPLES: usize = (RATE as f64 * CONTEXT_SEC) as usize;
-const END_SILENCE_SEC: f64 = 0.9;
-const HANGOVER_SAMPLES: usize = (RATE as f64 * 0.36) as usize;
-const AUDIO_CTX: i32 = 512;
+/// End an utterance once VAD has seen this much continuous non-speech.
+const END_SILENCE_SEC: f64 = 0.7;
+/// Keep a short tail of non-speech audio at the end of an utterance so the
+/// model sees the natural decay of the last syllable.
+const TAIL_SILENCE_SEC: f64 = 0.35;
+/// Audio kept just before speech starts, to protect leading consonants.
+const PRE_ROLL_SAMPLES: usize = (RATE as f64 * 0.45) as usize;
+/// Only split utterances that run well past the decode context; shorter ones
+/// are decoded as a whole at their natural pause, avoiding boundary artifacts.
+const SPLIT_SEC: f64 = 13.0;
+const SPLIT_SAMPLES: usize = (RATE as f64 * SPLIT_SEC) as usize;
+/// Short silence padding appended to the first half of a split so the model
+/// does not hallucinate a cut-off final syllable.
+const SPLIT_PAD_SAMPLES: usize = (RATE as f64 * 0.25) as usize;
+const MAX_NEW_TOKENS: i32 = 160;
 
 pub struct StepOutput {
     /// Authoritative subtitle segment, emitted only at utterance boundaries.
@@ -39,49 +51,71 @@ pub struct StepOutput {
 }
 
 pub struct StreamingAsr {
-    _ctx: WhisperContext,
-    state: WhisperState,
+    session: Session,
     gate: SpeechGate,
     pending: Vec<f32>,
     audio_offset: f64,
+    pre_roll: Vec<f32>,
     speech: Vec<f32>,
-    hangover: Vec<f32>,
+    active: bool,
     utt_start: f64,
     utt_end: f64,
-    silence_sec: f64,
+    non_speech_sec: f64,
     language: Option<&'static str>,
-    n_threads: usize,
 }
 
 impl StreamingAsr {
+    #[cfg(test)]
     pub fn load(model_path: &Path, vad_path: &Path, settings: &Settings) -> Result<Self> {
-        let mut gpu_params = WhisperContextParameters::default();
-        gpu_params.flash_attn(true);
-        let ctx = match WhisperContext::new_with_params(model_path, gpu_params) {
-            Ok(ctx) => ctx,
-            Err(err) => {
-                tracing::warn!(?err, "GPU backend unavailable, falling back to CPU");
-                let mut cpu_params = WhisperContextParameters::default();
-                cpu_params.use_gpu(false);
-                WhisperContext::new_with_params(model_path, cpu_params)
-                    .context("加载本地 Whisper 模型失败")?
-            }
-        };
-        let state = ctx.create_state().context("创建 Whisper 推理状态失败")?;
+        Self::load_with_progress(model_path, vad_path, settings, |_, _| {})
+    }
+
+    /// Load the bundled model and report real startup phases to the splash UI.
+    pub fn load_with_progress(
+        model_path: &Path,
+        vad_path: &Path,
+        settings: &Settings,
+        mut on_progress: impl FnMut(&str, f32),
+    ) -> Result<Self> {
+        on_progress("正在初始化本地推理引擎…", 0.30);
+        let path = model_path.to_string_lossy();
+        let session = Session::open_with_backend(
+            &path,
+            crate::config::ASR_BACKEND,
+            settings.asr_threads as i32,
+        )
+        .or_else(|err| {
+            tracing::warn!(?err, "explicit Qwen3 backend failed, trying auto-detect");
+            Session::open(&path)
+        })
+        .map_err(|err| anyhow!("加载本地 Qwen3-ASR-1.7B 模型失败：{err}"))?;
+        on_progress("正在加载语音活动检测 (Silero VAD)…", 0.74);
+        session
+            .set_max_new_tokens(MAX_NEW_TOKENS)
+            .map_err(|err| anyhow!("设置 Qwen3-ASR 生成长度失败：{err}"))?;
+        // Warm up the Metal / CUDA / CPU kernels before recording starts.
+        // Otherwise the first inference on the first recording can stall for
+        // seconds and drop the opening words of what the user says.
+        on_progress("正在预热推理内核…", 0.88);
+        let _ = Self::decode(
+            &session,
+            &[0.0_f32; 8_000],
+            settings.language.whisper_code(),
+        );
         let gate = SpeechGate::load(vad_path, settings.asr_threads);
+        on_progress("本地模型已就绪", 0.98);
         Ok(Self {
-            _ctx: ctx,
-            state,
+            session,
             gate,
             pending: Vec::new(),
             audio_offset: 0.0,
+            pre_roll: Vec::new(),
             speech: Vec::new(),
-            hangover: Vec::new(),
+            active: false,
             utt_start: 0.0,
             utt_end: 0.0,
-            silence_sec: 0.0,
+            non_speech_sec: 0.0,
             language: settings.language.whisper_code(),
-            n_threads: settings.asr_threads,
         })
     }
 
@@ -92,7 +126,6 @@ impl StreamingAsr {
 
     pub fn update_settings(&mut self, settings: &Settings) {
         self.language = settings.language.whisper_code();
-        self.n_threads = settings.asr_threads;
     }
 
     pub fn reset(&mut self) {
@@ -102,9 +135,10 @@ impl StreamingAsr {
     }
 
     fn reset_utterance(&mut self) {
+        self.pre_roll.clear();
         self.speech.clear();
-        self.hangover.clear();
-        self.silence_sec = 0.0;
+        self.active = false;
+        self.non_speech_sec = 0.0;
     }
 
     /// Accept 48 kHz mono f32 PCM and downsample to 16 kHz without blocking.
@@ -136,33 +170,47 @@ impl StreamingAsr {
             latency_ms: 0,
         };
 
-        if !self.gate.is_speech(&hop) {
-            self.silence_sec += hop_sec;
-            if !self.speech.is_empty() {
-                self.hold_hangover(&hop);
+        let stats = self.gate.analyze(&hop);
+        if stats.has_speech() {
+            if !self.active {
+                self.active = true;
+                self.utt_start =
+                    self.audio_offset - hop_sec - self.pre_roll.len() as f64 / RATE as f64;
+                self.utt_end = self.utt_start;
+                // Pre-roll protects leading consonants that VAD only confirms
+                // once the following vowel arrives.
+                self.speech.extend_from_slice(&self.pre_roll);
+                self.pre_roll.clear();
             }
-            if self.silence_sec >= END_SILENCE_SEC && !self.speech.is_empty() {
-                let (seg, ms) = self.finalize_utterance(self.utt_end);
-                output.committed = seg;
-                output.latency_ms = ms;
-                self.reset_utterance();
+            self.speech.extend_from_slice(&hop);
+            self.utt_end = self.audio_offset;
+            self.non_speech_sec = 0.0;
+        } else {
+            self.non_speech_sec += hop_sec;
+            if self.active {
+                // Keep intra-utterance pause audio so no syllable is dropped;
+                // trim only long absolute silence at the tail.
+                if !stats.is_silent() || self.non_speech_sec < TAIL_SILENCE_SEC {
+                    self.speech.extend_from_slice(&hop);
+                }
+                if self.non_speech_sec >= END_SILENCE_SEC {
+                    let (seg, ms) = self.finalize_utterance(self.utt_end);
+                    output.committed = seg;
+                    output.latency_ms = ms;
+                    self.reset_utterance();
+                    return Ok(Some(output));
+                }
+            } else {
+                self.pre_roll.extend_from_slice(&hop);
+                if self.pre_roll.len() > PRE_ROLL_SAMPLES {
+                    let drain = self.pre_roll.len() - PRE_ROLL_SAMPLES;
+                    self.pre_roll.drain(..drain);
+                }
+                return Ok(Some(output));
             }
-            return Ok(Some(output));
         }
 
-        if self.speech.is_empty() {
-            self.utt_start = self.audio_offset - hop_sec;
-            self.utt_end = self.utt_start;
-        }
-        if !self.hangover.is_empty() {
-            self.speech.extend_from_slice(&self.hangover);
-            self.hangover.clear();
-        }
-        self.speech.extend_from_slice(&hop);
-        self.utt_end = self.audio_offset;
-        self.silence_sec = 0.0;
-
-        if self.speech.len() >= CONTEXT_SAMPLES {
+        if self.speech.len() >= SPLIT_SAMPLES {
             return self.split_long_utterance(output);
         }
         if self.speech.len() < (RATE as f64 * 0.8) as usize {
@@ -170,28 +218,28 @@ impl StreamingAsr {
         }
 
         let start = self.speech.len().saturating_sub(CONTEXT_SAMPLES);
-        let (hyp, ms) = Self::decode(
-            &mut self.state,
-            &self.speech[start..],
-            self.language,
-            self.n_threads,
-        );
+        let (hyp, ms) = Self::decode(&self.session, &self.speech[start..], self.language);
         output.latency_ms = ms;
-        output.tentative = hyp;
+        // Probe hypotheses are decoded every 0.5 s and are the most likely
+        // place for a repetition loop to leak into the overlay.
+        if !is_suspicious(&hyp) {
+            output.tentative = hyp;
+        }
         tracing::debug!(text = %output.tentative, latency_ms = ms, "asr hypothesis");
         Ok(Some(output))
     }
 
     /// Finalize the stream, committing any remaining speech.
     pub fn finish(&mut self) -> Result<Option<Segment>> {
-        let end = self.audio_offset;
+        let end = self.utt_end.max(self.audio_offset - self.non_speech_sec);
         let (seg, _) = self.finalize_utterance(end);
         self.reset_utterance();
         Ok(seg)
     }
 
     /// Split an over-long utterance at its lowest-energy pause rather than
-    /// cutting mid-word, then keep the remainder as the next utterance.
+    /// cutting mid-word, keeping an overlap so the continuation has full
+    /// context at the boundary.
     fn split_long_utterance(&mut self, mut output: StepOutput) -> Result<Option<StepOutput>> {
         let len = self.speech.len();
         let from = len
@@ -210,11 +258,12 @@ impl StreamingAsr {
             }
             pos += 512; // 32 ms stride
         }
-        let first = self.speech[..best].to_vec();
+        let mut first = self.speech[..best].to_vec();
+        first.resize(first.len() + SPLIT_PAD_SAMPLES, 0.0);
         let rest = self.speech[best..].to_vec();
         let old_start = self.utt_start;
         let split_sec = old_start + best as f64 / RATE as f64;
-        let (text, ms) = Self::decode(&mut self.state, &first, self.language, self.n_threads);
+        let (text, ms) = Self::decode(&self.session, &first, self.language);
         output.latency_ms = ms;
         tracing::debug!(text = %text, latency_ms = ms, "utterance split");
         if !text.is_empty() && !is_suspicious(&text) {
@@ -231,14 +280,16 @@ impl StreamingAsr {
     }
 
     fn finalize_utterance(&mut self, end_sec: f64) -> (Option<Segment>, u64) {
-        let (text, ms) = Self::decode(&mut self.state, &self.speech, self.language, self.n_threads);
+        // Commit the whole utterance rather than a trailing window: truncating
+        // the beginning here is a direct cause of missing words.
+        let (text, ms) = Self::decode(&self.session, &self.speech, self.language);
         tracing::debug!(text = %text, latency_ms = ms, "utterance final");
         if text.is_empty() || is_suspicious(&text) {
             return (None, ms);
         }
         (
             Some(Segment {
-                start_sec: self.utt_start,
+                start_sec: self.utt_start.max(0.0),
                 end_sec: end_sec.max(self.utt_start),
                 text,
             }),
@@ -246,53 +297,22 @@ impl StreamingAsr {
         )
     }
 
-    fn decode(
-        state: &mut WhisperState,
-        audio: &[f32],
-        language: Option<&'static str>,
-        n_threads: usize,
-    ) -> (String, u64) {
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_language(language);
-        params.set_n_threads(n_threads as i32);
-        // 512 mel frames (~5.12 s per encoder pass) covers an 11 s window in
-        // two passes (~400 ms on Apple Silicon) without 30 s encoder overhead.
-        params.set_audio_ctx(AUDIO_CTX);
-        params.set_single_segment(true);
-        params.set_no_timestamps(true);
-        params.set_no_context(true);
-        params.set_suppress_nst(true);
-        params.set_temperature(0.0);
-        params.set_temperature_inc(0.0);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        params.set_print_special(false);
-
+    fn decode(session: &Session, audio: &[f32], language: Option<&'static str>) -> (String, u64) {
         let t = Instant::now();
-        let result = state
-            .full(params, audio)
-            .and_then(|_| {
-                let mut text = String::new();
-                for i in 0..state.full_n_segments() {
-                    if let Some(seg) = state.get_segment(i) {
-                        text.push_str(&seg.to_str_lossy()?);
-                    }
-                }
-                Ok(text.trim().to_string())
+        let result = session
+            .transcribe_with_language(audio, language)
+            .map(|segments| {
+                segments
+                    .iter()
+                    .map(|s| s.text.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("")
             })
             .unwrap_or_else(|err| {
-                tracing::warn!(?err, "Whisper 推理失败");
+                tracing::warn!(?err, "Qwen3-ASR 推理失败");
                 String::new()
             });
         (result, t.elapsed().as_millis() as u64)
-    }
-
-    fn hold_hangover(&mut self, samples: &[f32]) {
-        self.hangover.extend_from_slice(samples);
-        if self.hangover.len() > HANGOVER_SAMPLES {
-            let drain = self.hangover.len() - HANGOVER_SAMPLES;
-            self.hangover.drain(..drain);
-        }
     }
 }

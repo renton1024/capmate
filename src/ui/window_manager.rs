@@ -1,15 +1,20 @@
-//! Window lifecycle: main window, taskbar minimization, and top mini window.
+//! Window lifecycle: splash, main window, taskbar minimization, top mini window,
+//! and small popup menus.
 
 use crate::{
     session::Session,
-    ui::{SessionHandle, main_window, mini_window, native_close, subtitle_window},
+    state::{GlobalUiState, UiState},
+    ui::{
+        SessionHandle, main_window, menus, mini_window, native_close, splash_window,
+        subtitle_window,
+    },
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Global, Pixels, TitlebarOptions, WindowBounds,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Pixels, TitlebarOptions,
+    WindowBounds, WindowOptions, point, px, size,
 };
 
-pub const MAIN_WIDTH: f32 = 520.;
+pub const MAIN_WIDTH: f32 = 420.;
 
 /// Handles of the switchable windows. The subtitle overlay always stays open.
 #[derive(Default)]
@@ -17,14 +22,36 @@ pub struct WindowHandles {
     pub main: Option<AnyWindowHandle>,
     pub mini: Option<AnyWindowHandle>,
     pub generation: u64,
+    pub main_opened: bool,
 }
 
 impl Global for WindowHandles {}
 
+pub fn open_splash(cx: &mut App) {
+    splash_window::open(cx);
+}
+
 pub fn open_windows(cx: &mut App, session: Session) {
     cx.set_global(WindowHandles::default());
+    cx.set_global(menus::MenuHandles::default());
     cx.set_global(SessionHandle(session.clone()));
-    open_main(cx, session.clone());
+
+    let state = cx.global::<GlobalUiState>().0.clone();
+    let s = session.clone();
+    cx.observe(&state, move |entity: Entity<UiState>, cx: &mut App| {
+        if !entity.read(cx).loading && !cx.global::<WindowHandles>().main_opened {
+            splash_window::close(cx);
+            menus::close_all(cx);
+            open_main(cx, s.clone());
+        }
+    })
+    .detach();
+
+    // Already ready (e.g. cached fast load): open immediately.
+    if !state.read(cx).loading {
+        splash_window::close(cx);
+        open_main(cx, session.clone());
+    }
     subtitle_window::open(cx, SessionHandle(session));
 }
 
@@ -32,10 +59,11 @@ pub fn open_windows(cx: &mut App, session: Session) {
 pub fn open_main(cx: &mut App, session: Session) {
     close_mini(cx);
     close_main(cx);
+    menus::close_all(cx);
+    cx.global_mut::<WindowHandles>().main_opened = true;
 
     let s = session.settings();
-    let height =
-        main_window::content_height(s.record_video && s.save_video, !s.transcript_collapsed);
+    let height = main_window::content_height(!s.transcript_collapsed, false);
     let bounds = centered_bounds(cx, MAIN_WIDTH, height, false);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -66,6 +94,7 @@ pub fn open_main(cx: &mut App, session: Session) {
 /// Minimize the main window into the OS taskbar / Dock.
 pub fn minimize_to_taskbar(cx: &mut App) {
     close_mini(cx);
+    menus::close_all(cx);
     let main = cx.global::<WindowHandles>().main;
     if let Some(handle) = main {
         let _ = handle.update(cx, |_, window, _| window.minimize_window());
@@ -76,6 +105,7 @@ pub fn minimize_to_taskbar(cx: &mut App) {
 pub fn open_mini(cx: &mut App, session: Session) {
     close_main(cx);
     close_mini(cx);
+    menus::close_all(cx);
     mini_window::open(cx, session);
 }
 

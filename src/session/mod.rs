@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 pub enum Command {
     RefreshSources,
+    /// Explicit user action: enumerate screens/windows, allowing the OS to
+    /// prompt for screen-recording permission once.
+    OpenSourcePicker,
     Select(Option<CaptureOption>),
     ToggleVideo,
     SetSubtitleFont(f32),

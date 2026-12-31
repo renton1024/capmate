@@ -1,21 +1,21 @@
-//! Compact main control window: minimal controls, collapsible transcript history.
+//! Minimal main control window: one primary action, two small source pickers,
+//! and a collapsible transcript history. The window height follows its content.
 
 use crate::{
-    session::{Command, Session},
-    settings,
+    session::Session,
     state::{GlobalUiState, Phase, UiState},
     ui::{
-        SessionHandle, components, settings_window, source_picker, theme, transcript_panel,
-        window_manager,
+        SessionHandle, components, menus, settings_window, theme, transcript_panel, window_manager,
     },
 };
-use gpui_kit::{
-    AnyWindowHandle,
-    component::{button::Button, switch::Switch},
-    prelude::*,
-    size, *,
-};
+use gpui_kit::{AnyWindowHandle, component::button::Button, prelude::*, size, *};
 use gpui_kit_assets::IconName;
+
+const HEADER_H: f32 = 28.;
+const CONTROLS_H: f32 = 48.;
+const BANNER_H: f32 = 32.;
+const PAD: f32 = 10.;
+const GAP: f32 = 8.;
 
 pub struct MainWindow {
     session: Session,
@@ -31,13 +31,13 @@ impl MainWindow {
             &state,
             |this: &mut Self, entity: Entity<UiState>, cx: &mut Context<Self>| {
                 let s = entity.read(cx);
-                let video = s.record_video && s.settings.save_video;
                 let expanded = !s.transcript_collapsed;
-                let flags = (video, expanded);
+                let banner = s.error.is_some() || s.notice.is_some();
+                let flags = (expanded, banner);
                 if this.layout_flags != Some(flags) {
                     this.layout_flags = Some(flags);
                     if let Some(handle) = this.window_handle {
-                        let height = content_height(video, expanded);
+                        let height = content_height(expanded, banner);
                         let _ = handle.update(cx, |_, window, _| {
                             window.resize(size(px(window_manager::MAIN_WIDTH), px(height)));
                         });
@@ -56,15 +56,13 @@ impl MainWindow {
     }
 }
 
-/// Content height adapts to the visible panels so the main window stays compact
-/// when panels are collapsed and never clips controls when both are shown.
-pub(crate) fn content_height(video: bool, expanded: bool) -> f32 {
-    let mut h = 280.0;
-    if video {
-        h += 160.0;
-    }
-    if expanded {
-        h += 140.0;
+/// Exact content height for the visible panels so collapsing the transcript
+/// immediately shrinks the native window.
+pub(crate) fn content_height(expanded: bool, banner: bool) -> f32 {
+    let mut h = PAD * 2.0 + HEADER_H + GAP + CONTROLS_H + GAP;
+    h += transcript_panel::height(expanded);
+    if banner {
+        h += GAP + BANNER_H;
     }
     h
 }
@@ -76,58 +74,60 @@ impl Render for MainWindow {
         }
         let state = self.state.read(cx).clone();
         let recording = state.phase != Phase::Idle;
+        let bounds = window.window_bounds();
 
         div()
             .size_full()
             .bg(rgb(theme::CANVAS))
             .text_color(rgb(theme::TEXT))
-            .p(px(12.))
+            .p(px(PAD))
             .flex()
             .flex_col()
-            .gap_2()
-            // Prevent fixed-height rows from being squeezed into each other
-            // when the transcript area grows.
+            .gap(px(GAP))
             .child(header(&self.session, &state))
-            .child(controls(&self.session, &state, recording))
-            .child(status_row(&state))
+            .child(controls(&self.session, &state, recording, bounds))
             .when_some(state.error.clone(), |this, err| {
                 this.child(banner(err, theme::RECORD, theme::RECORD_SOFT))
             })
             .when_some(state.notice.clone(), |this, note| {
                 this.child(banner(note, theme::CYAN, theme::ACCENT_SOFT))
             })
-            .when(state.record_video && state.settings.save_video, |this| {
-                this.child(source_picker::source_picker(&self.session, &state))
-            })
             .child(transcript_panel::transcript(&self.session, &state))
-            .child(footer(&state))
     }
 }
 
 fn banner(text: String, fg: u32, bg: u32) -> Div {
     div()
+        .h(px(BANNER_H))
         .flex_shrink_0()
-        .px_2p5()
-        .py_1p5()
+        .flex()
+        .items_center()
+        .px_3()
         .rounded(px(8.))
         .bg(rgb(bg))
         .text_xs()
         .text_color(rgb(fg))
+        .overflow_hidden()
         .child(text)
 }
 
 fn header(session: &Session, state: &UiState) -> Div {
-    let (dot, label, fg, bg) = match state.phase {
-        Phase::Idle => (theme::MUTED, "待命", theme::TEXT_SUB, theme::SURFACE_ALT),
-        Phase::Starting => (theme::ACCENT, "启动中", theme::ACCENT, theme::ACCENT_SOFT),
-        Phase::Recording => (theme::RECORD, "录制中", theme::RECORD, theme::RECORD_SOFT),
-        Phase::Stopping => (theme::WARN, "保存中", theme::WARN, theme::SURFACE_ALT),
+    let (dot, label, fg, bg) = if state.loading {
+        (theme::ACCENT, "加载模型", theme::ACCENT, theme::ACCENT_SOFT)
+    } else {
+        match state.phase {
+            Phase::Idle => (theme::MUTED, "待命", theme::TEXT_SUB, theme::SURFACE_ALT),
+            Phase::Starting => (theme::ACCENT, "启动中", theme::ACCENT, theme::ACCENT_SOFT),
+            Phase::Recording => (theme::RECORD, "录制中", theme::RECORD, theme::RECORD_SOFT),
+            Phase::Stopping => (theme::WARN, "保存中", theme::WARN, theme::SURFACE_ALT),
+        }
     };
-    let settings = session.clone();
     let mini = session.clone();
+    let settings = session.clone();
     div()
-        .flex()
+        .h(px(HEADER_H))
         .flex_shrink_0()
+        .flex()
         .items_center()
         .justify_between()
         .gap_2()
@@ -136,32 +136,16 @@ fn header(session: &Session, state: &UiState) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(components::icon_badge(
-                    IconName::AudioWaveform,
-                    theme::TEXT,
-                    theme::ACCENT,
-                    13.0,
-                ))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .child("Capmate"),
-                )
-                .child(components::pill("离线", theme::CYAN, theme::SURFACE_ALT)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .child("Capmate")
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_1_5()
-                        .px_2p5()
-                        .py_1()
+                        .px_2()
+                        .py_0p5()
                         .rounded_full()
                         .bg(rgb(bg))
                         .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(dot)))
@@ -172,16 +156,13 @@ fn header(session: &Session, state: &UiState) -> Div {
                                 .text_color(rgb(fg))
                                 .child(label),
                         ),
-                )
-                .child(
-                    Button::new("minimize-taskbar")
-                        .icon(IconName::Minimize)
-                        .compact()
-                        .tooltip("最小化到任务栏 (⌘M)")
-                        .on_click(move |_, _, cx| {
-                            window_manager::minimize_to_taskbar(cx);
-                        }),
-                )
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
                 .child(
                     Button::new("minimize-mini")
                         .icon(IconName::PanelTop)
@@ -203,17 +184,21 @@ fn header(session: &Session, state: &UiState) -> Div {
         )
 }
 
-fn controls(session: &Session, state: &UiState, recording: bool) -> Div {
+fn controls(session: &Session, state: &UiState, recording: bool, bounds: WindowBounds) -> Div {
     let toggle = session.clone();
+    let audio = session.clone();
     let video = session.clone();
-    let can_record_video = state.settings.save_video;
+    let audio_mode = state.settings.audio_source;
+    let video_active = state.record_video && state.settings.save_video;
+
     components::card()
-        .p_2p5()
+        .h(px(CONTROLS_H))
+        .p_2()
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_2()
         .child(
             div()
                 .id("toggle-session")
@@ -221,9 +206,9 @@ fn controls(session: &Session, state: &UiState, recording: bool) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .px_4()
-                .py_2()
-                .rounded(px(10.))
+                .px(px(14.))
+                .py_1p5()
+                .rounded(px(9.))
                 .bg(rgb(if recording {
                     theme::RECORD_SOFT
                 } else {
@@ -259,105 +244,79 @@ fn controls(session: &Session, state: &UiState, recording: bool) -> Div {
                         } else {
                             theme::TEXT
                         }))
-                        .child(if recording {
-                            "停止并保存"
-                        } else {
-                            "开始录制"
-                        }),
+                        .child(if recording { "停止" } else { "开始" }),
                 ),
         )
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .when(can_record_video, |this| {
-                    this.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1_5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(theme::TEXT_SUB))
-                                    .child("画面"),
-                            )
-                            .child(
-                                Switch::new("toggle-video")
-                                    .checked(state.record_video)
-                                    .color(rgb(theme::ACCENT))
-                                    .on_click(move |_, _, _| {
-                                        video.send(Command::ToggleVideo);
-                                    }),
-                            ),
-                    )
-                }),
-        )
-}
-
-fn status_row(state: &UiState) -> Div {
-    let model_hint = if !state.model_ready {
-        "正在加载本地模型…"
-    } else {
-        state.status.as_str()
-    };
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_2()
-        .child(components::level_meter(
-            state.audio_level,
-            state.phase == Phase::Recording,
-        ))
-        .child(
-            div()
-                .flex_1()
-                .overflow_hidden()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(model_hint.to_string()),
-        )
-        .when_some(state.latency_ms, |this, ms| {
-            this.child(components::pill(
-                format!("{ms}ms"),
-                theme::CYAN,
-                theme::SURFACE_ALT,
-            ))
-        })
-}
-
-fn footer(state: &UiState) -> Div {
-    let files = if state.last_files.is_empty() {
-        state.settings.output_dir.to_string_lossy().into_owned()
-    } else {
-        format!("最近保存 · {}", state.last_files.join(" · "))
-    };
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
                 .gap_1()
-                .flex_1()
-                .overflow_hidden()
                 .child(
                     div()
-                        .text_color(rgb(theme::MUTED))
-                        .child(IconName::FolderOpen),
+                        .id("audio-source-menu")
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_1_5()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded(px(8.))
+                        .bg(rgb(theme::SURFACE_ALT))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            menus::toggle_audio(cx, audio.clone(), bounds);
+                        })
+                        .child(
+                            div()
+                                .text_color(rgb(theme::CYAN))
+                                .child(IconName::AudioLines),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_SUB))
+                                .child(audio_mode.short_label()),
+                        ),
                 )
-                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(files)),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(format!("v{}", settings::APP_VERSION)),
+                .child(
+                    div()
+                        .id("screen-source-menu")
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_1_5()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded(px(8.))
+                        .bg(rgb(if video_active {
+                            theme::ACCENT_SOFT
+                        } else {
+                            theme::SURFACE_ALT
+                        }))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            menus::toggle_source(cx, video.clone(), bounds);
+                        })
+                        .child(
+                            div()
+                                .text_color(rgb(if video_active {
+                                    theme::ACCENT
+                                } else {
+                                    theme::TEXT_SUB
+                                }))
+                                .child(IconName::MonitorPlay),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(if video_active {
+                                    theme::TEXT
+                                } else {
+                                    theme::TEXT_SUB
+                                }))
+                                .child("录屏"),
+                        ),
+                ),
         )
 }

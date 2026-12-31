@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 pub const AUDIO_RATE: u32 = 48_000;
 pub const AUDIO_CHANNELS: u16 = 1;
 pub const VIDEO_FPS: u32 = 30;
-pub const WHISPER_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
+pub const ASR_MODEL: &str = "qwen3-asr-1.7b-q4_k.gguf";
+pub const ASR_BACKEND: &str = "qwen3";
 pub const VAD_MODEL: &str = "ggml-silero-v5.1.2.bin";
 
 /// Locate the bundled resources directory across dev runs and installed apps.
@@ -27,7 +28,7 @@ pub fn resources_dir() -> PathBuf {
     ];
     candidates
         .iter()
-        .find(|p| p.join("models").join(WHISPER_MODEL).is_file())
+        .find(|p| p.join("models").join(ASR_MODEL).is_file())
         .cloned()
         .unwrap_or_else(|| candidates[3].clone())
 }
@@ -56,9 +57,9 @@ pub fn ffmpeg_path() -> PathBuf {
 
 /// Verify the pre-bundled models exist; never download at runtime.
 pub fn ensure_bundled_models() -> Result<(PathBuf, PathBuf)> {
-    let whisper = model_path(WHISPER_MODEL);
+    let asr = model_path(ASR_MODEL);
     let vad = model_path(VAD_MODEL);
-    for (name, path) in [("Whisper", &whisper), ("Silero VAD", &vad)] {
+    for (name, path) in [("Qwen3-ASR-1.7B", &asr), ("Silero VAD", &vad)] {
         let len = std::fs::metadata(path)
             .with_context(|| format!("{name} model missing at {}", path.display()))?
             .len();
@@ -69,7 +70,7 @@ pub fn ensure_bundled_models() -> Result<(PathBuf, PathBuf)> {
             );
         }
     }
-    Ok((whisper, vad))
+    Ok((asr, vad))
 }
 
 /// Default output directory used when no custom path is configured.
@@ -98,8 +99,8 @@ mod tests {
 
     #[test]
     fn bundled_resources_are_resolved() {
-        let (whisper, vad) = ensure_bundled_models().expect("models must be bundled");
-        assert!(whisper.is_file());
+        let (asr, vad) = ensure_bundled_models().expect("models must be bundled");
+        assert!(asr.is_file());
         assert!(vad.is_file());
         assert!(ffmpeg_path().is_file(), "FFmpeg binary must be bundled");
     }

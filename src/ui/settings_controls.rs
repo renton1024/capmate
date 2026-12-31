@@ -3,6 +3,7 @@
 use crate::ui::{components, theme};
 use gpui_kit::{
     component::{button::Button, switch::Switch},
+    prelude::FluentBuilder,
     *,
 };
 use gpui_kit_assets::IconName;
@@ -32,7 +33,7 @@ pub fn section(title: &str, caption: &str, content: Div) -> Div {
                         .child(caption.to_string()),
                 ),
         )
-        .child(content)
+        .child(content.flex_shrink_0())
 }
 
 pub fn toggle_row(
@@ -126,6 +127,86 @@ pub fn choice_row<T: Clone + Eq + 'static>(
         );
     }
     row.child(chips)
+}
+
+/// Mutually exclusive check-style option row (radio semantics, checkbox look).
+pub fn check_row(
+    id: &'static str,
+    label: &str,
+    hint: &str,
+    checked: bool,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2p5()
+        .px_2p5()
+        .py_1()
+        .rounded(px(9.))
+        .bg(rgb(if checked {
+            theme::ACCENT_SOFT
+        } else {
+            theme::SURFACE_ALT
+        }))
+        .border_1()
+        .border_color(rgb(if checked {
+            theme::ACCENT
+        } else {
+            theme::BORDER
+        }))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(
+            div()
+                .w(px(16.))
+                .h(px(16.))
+                .flex_shrink_0()
+                .rounded(px(4.))
+                .bg(rgb(if checked {
+                    theme::ACCENT
+                } else {
+                    theme::CANVAS
+                }))
+                .border_1()
+                .border_color(rgb(if checked {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER
+                }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(0xFFFFFF))
+                .when(checked, |this| this.child("✓")),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .min_w(px(0.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(if checked {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_SUB
+                        }))
+                        .child(label.to_string()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .child(hint.to_string()),
+                ),
+        )
 }
 
 pub fn action_button(

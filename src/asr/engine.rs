@@ -1,8 +1,14 @@
-//! Dedicated ASR thread: loads the bundled Whisper model once, then consumes
-//! 0.5-second audio hops from `AudioRing` and publishes live subtitles.
+//! Dedicated ASR thread: loads the bundled Qwen3-ASR-1.7B model once, then
+//! consumes 0.5-second audio hops from `AudioRing` and publishes live subtitles.
 
 use crate::{
-    asr::{AsrCommand, align::dedupe_overlap, stream::StreamingAsr},
+    asr::{
+        AsrCommand,
+        align::{dedupe_overlap, is_duplicate_line},
+        hallucination::is_suspicious,
+        stream::StreamingAsr,
+        subtitle_queue::SubtitleQueue,
+    },
     audio::ring::AudioRing,
     config,
     state::{EventSink, Segment},
@@ -18,7 +24,8 @@ use std::{
 const HOP_48K: usize = 24_000; // 0.5 s @ 48 kHz
 /// Keep the last subtitle visible after speech stops so short pauses never
 /// make the overlay blink out from under the user's eyes.
-const SUBTITLE_HOLD: Duration = Duration::from_secs(6);
+#[cfg(test)]
+const SUBTITLE_HOLD: Duration = crate::asr::subtitle_queue::IDLE_HOLD;
 
 pub fn spawn(
     sink: EventSink,
@@ -42,21 +49,64 @@ fn run(
     store: TranscriptStore,
     ring: AudioRing,
 ) -> Result<()> {
-    sink.update(|s| s.status = "正在加载本地 Whisper-large-v3-turbo…".into());
-    let (whisper_path, vad_path) = config::ensure_bundled_models()?;
+    sink.update(|s| {
+        s.status = "正在加载本地 Qwen3-ASR-1.7B…".into();
+        s.loading_status = "正在检查随应用打包的本地模型…".into();
+        s.loading_progress = 0.12;
+    });
+    let (asr_path, vad_path) = match config::ensure_bundled_models() {
+        Ok(paths) => paths,
+        Err(err) => {
+            tracing::error!(?err, "bundled models missing");
+            sink.update(|s| {
+                s.model_error = Some(format!("{err:#}"));
+                s.loading = false;
+                s.loading_status = "模型资源缺失".into();
+                s.status = "模型加载失败".into();
+            });
+            // Still run the loop so Shutdown is honored and the app can quit.
+            let mut engine = AsrEngine {
+                asr: None,
+                store,
+                sink: sink.clone(),
+                transcript_stem: None,
+                active: false,
+                current_line: String::new(),
+                ring,
+                subtitles: SubtitleQueue::default(),
+            };
+            return run_idle_loop(&mut engine, commands);
+        }
+    };
     let initial_settings = sink.settings();
-    let asr = match StreamingAsr::load(&whisper_path, &vad_path, &initial_settings) {
+    let asr = match StreamingAsr::load_with_progress(
+        &asr_path,
+        &vad_path,
+        &initial_settings,
+        |status, progress| {
+            sink.update(|s| {
+                s.loading_status = status.into();
+                s.loading_progress = progress;
+                s.status = status.into();
+            });
+        },
+    ) {
         Ok(asr) => {
             sink.update(|s| {
                 s.model_ready = true;
+                s.loading = false;
+                s.loading_progress = 1.0;
+                s.loading_status = "就绪".into();
                 s.status = "本地模型已就绪 · 待命".into();
             });
             Some(asr)
         }
         Err(err) => {
-            tracing::error!(?err, "failed to load Whisper model");
+            tracing::error!(?err, "failed to load Qwen3-ASR-1.7B model");
             sink.update(|s| {
                 s.model_error = Some(format!("{err:#}"));
+                s.loading = false;
+                s.loading_status = "加载失败".into();
                 s.status = "模型加载失败".into();
             });
             None
@@ -71,9 +121,13 @@ fn run(
         active: false,
         current_line: String::new(),
         ring,
-        subtitle_hold_until: None,
+        subtitles: SubtitleQueue::default(),
     };
 
+    run_idle_loop(&mut engine, commands)
+}
+
+fn run_idle_loop(engine: &mut AsrEngine, commands: Receiver<AsrCommand>) -> Result<()> {
     loop {
         engine.expire_subtitle();
         match commands.recv_timeout(Duration::from_millis(40)) {
@@ -111,7 +165,7 @@ struct AsrEngine {
     active: bool,
     current_line: String,
     ring: AudioRing,
-    subtitle_hold_until: Option<Instant>,
+    subtitles: SubtitleQueue,
 }
 
 impl AsrEngine {
@@ -130,7 +184,7 @@ impl AsrEngine {
         }
         self.active = true;
         self.current_line.clear();
-        self.subtitle_hold_until = None;
+        self.subtitles.clear();
         self.sink.update(|s| {
             s.subtitle.clear();
             s.segments.clear();
@@ -140,12 +194,13 @@ impl AsrEngine {
     }
 
     fn step(&mut self) -> Result<()> {
-        // Never let the ASR queue lag more than four hops behind live audio.
-        self.ring.trim_to(HOP_48K * 4);
+        // Keep at most one hop of backlog so captions never trail live audio.
+        self.ring.trim_to(HOP_48K * 2);
         let audio = self.ring.take(HOP_48K);
         if audio.is_empty() {
             return Ok(());
         }
+        let now = Instant::now();
         let out = if let Some(asr) = self.asr.as_mut() {
             asr.push(&audio);
             asr.step(false)?
@@ -154,12 +209,12 @@ impl AsrEngine {
         };
         if let Some(out) = out {
             if let Some(segment) = out.committed {
-                self.publish(segment);
+                self.publish(segment, now);
             }
-            // An empty tentative (silence or just-committed utterance) must
-            // not erase the visible subtitle; only the hold timer does that.
+            // Drafts only fill an empty slot; they never displace a finalized
+            // subtitle before its minimum display time has elapsed.
             if !out.tentative.is_empty() {
-                self.show_subtitle(out.tentative);
+                self.show_draft(out.tentative, now);
             }
             tracing::debug!(latency_ms = out.latency_ms, "asr step");
             if out.latency_ms > 0 {
@@ -169,22 +224,22 @@ impl AsrEngine {
         Ok(())
     }
 
-    fn show_subtitle(&mut self, text: String) {
-        let text = text.trim().to_string();
-        if text.is_empty() {
-            return;
+    fn show_draft(&mut self, text: String, now: Instant) {
+        if let Some(next) = self.subtitles.set_draft(&text, now) {
+            self.sink.update(|s| s.subtitle = next);
         }
-        self.subtitle_hold_until = Some(Instant::now() + SUBTITLE_HOLD);
-        self.sink.update(|s| s.subtitle = text);
+    }
+
+    #[cfg(test)]
+    fn show_subtitle(&mut self, text: String) {
+        if let Some(next) = self.subtitles.push_committed(&text, Instant::now()) {
+            self.sink.update(|s| s.subtitle = next);
+        }
     }
 
     fn expire_subtitle(&mut self) {
-        if self
-            .subtitle_hold_until
-            .is_some_and(|until| Instant::now() >= until)
-        {
-            self.subtitle_hold_until = None;
-            self.sink.update(|s| s.subtitle.clear());
+        if let Some(next) = self.subtitles.tick(Instant::now()) {
+            self.sink.update(|s| s.subtitle = next);
         }
     }
 
@@ -199,7 +254,7 @@ impl AsrEngine {
             }
         }
         for segment in final_segments {
-            self.publish(segment);
+            self.publish(segment, Instant::now());
         }
         if let Some(stem) = self.transcript_stem.take()
             && self.sink.settings().save_transcript
@@ -227,14 +282,22 @@ impl AsrEngine {
         // expire_subtitle clears it once the hold elapses.
     }
 
-    fn publish(&mut self, segment: Segment) {
+    fn publish(&mut self, segment: Segment, now: Instant) {
         let text = segment.text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || is_suspicious(&text) {
             return;
         }
-        self.show_subtitle(text.clone());
         let mut segments = self.sink.snapshot().segments;
-        if segments.last().is_some_and(|prev| prev.text == text) {
+        let recent: Vec<&str> = segments
+            .iter()
+            .rev()
+            .take(5)
+            .map(|s| s.text.as_str())
+            .collect();
+        // A single sentence can be decoded again at a split boundary or on
+        // stop. Reject near-identical repeats before both the overlay and the
+        // saved transcript ever see them.
+        if recent.iter().any(|prev| is_duplicate_line(prev, &text)) {
             return;
         }
         let gap = segments
@@ -244,10 +307,16 @@ impl AsrEngine {
         if gap > 1.5 || self.current_line.len() > 80 {
             self.current_line.clear();
         }
-        let existing: String = segments.iter().map(|s| s.text.as_str()).collect();
+        let existing: String = recent.iter().rev().copied().collect();
         let text = dedupe_overlap(&existing, &text);
-        if text.trim().is_empty() {
+        let text = text.trim().to_string();
+        if text.is_empty() || is_suspicious(&text) {
             return;
+        }
+        // Authoritative subtitle: guaranteed at least 3 s on screen, and
+        // displayed together with the previous line in a two-line overlay.
+        if let Some(next) = self.subtitles.push_committed(&text, now) {
+            self.sink.update(|s| s.subtitle = next);
         }
         self.current_line.push_str(&text);
         // Merge nearby fragments so both the UI and saved txt/srt/vtt contain
@@ -307,9 +376,9 @@ mod tests {
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
 
-        let (whisper, vad) = config::ensure_bundled_models().expect("bundled models");
+        let (asr_model, vad) = config::ensure_bundled_models().expect("bundled models");
         let settings = Settings::default();
-        let asr = StreamingAsr::load(&whisper, &vad, &settings).expect("load ASR");
+        let asr = StreamingAsr::load(&asr_model, &vad, &settings).expect("load ASR");
         let sink = EventSink::for_test(settings);
         let ring = AudioRing::default();
         let store = TranscriptStore::default();
@@ -321,7 +390,7 @@ mod tests {
             active: false,
             current_line: String::new(),
             ring,
-            subtitle_hold_until: None,
+            subtitles: SubtitleQueue::default(),
         };
         let stem = std::env::temp_dir().join("capmate-engine-zh-test");
         engine.begin(stem.clone());
@@ -358,7 +427,7 @@ mod tests {
             active: false,
             current_line: String::new(),
             ring: AudioRing::default(),
-            subtitle_hold_until: None,
+            subtitles: SubtitleQueue::default(),
         };
         engine.show_subtitle("保持显示的中文".into());
         engine.expire_subtitle();
@@ -366,5 +435,39 @@ mod tests {
         std::thread::sleep(SUBTITLE_HOLD + Duration::from_millis(150));
         engine.expire_subtitle();
         assert!(sink.snapshot().subtitle.is_empty());
+    }
+
+    #[test]
+    fn publish_rejects_repeated_sentence() {
+        let sink = EventSink::for_test(Settings::default());
+        let mut engine = AsrEngine {
+            asr: None,
+            store: TranscriptStore::default(),
+            sink: sink.clone(),
+            transcript_stem: None,
+            active: false,
+            current_line: String::new(),
+            ring: AudioRing::default(),
+            subtitles: SubtitleQueue::default(),
+        };
+        let now = Instant::now();
+        engine.publish(
+            Segment {
+                start_sec: 0.0,
+                end_sec: 2.0,
+                text: "今天测试实时字幕效果".into(),
+            },
+            now,
+        );
+        engine.publish(
+            Segment {
+                start_sec: 2.0,
+                end_sec: 4.0,
+                text: "今天测试实时字幕效果。".into(),
+            },
+            now + Duration::from_secs(4),
+        );
+        assert_eq!(sink.snapshot().segments.len(), 1);
+        assert_eq!(sink.snapshot().subtitle, "今天测试实时字幕效果");
     }
 }
