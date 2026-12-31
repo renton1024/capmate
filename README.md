@@ -6,6 +6,8 @@
 
 **Offline-first screen & audio recorder with real-time, on-device ASR subtitles.**
 
+Auto mic + system audio capture · local Whisper live subtitles · optional screen/window recording · TXT/SRT/VTT transcripts · 100% offline.
+
 Built in Rust with GPUI. Powered by local Whisper large-v3-turbo. Zero cloud calls, zero telemetry, zero runtime downloads.
 
 [![CI](https://github.com/renton1024/capmate/actions/workflows/ci.yml/badge.svg)](https://github.com/renton1024/capmate/actions/workflows/ci.yml)
@@ -25,6 +27,15 @@ Built in Rust with GPUI. Powered by local Whisper large-v3-turbo. Zero cloud cal
 Capmate captures your microphone and system audio automatically, transcribes speech locally in real time, and floats the result above any application as an always-on-top subtitle overlay. Recording the screen is optional — audio capture, live transcription, and subtitle display work independently of video encoding.
 
 Everything you record and transcribe stays on your machine. The ASR model, Silero VAD model, and FFmpeg binary are bundled at build time; Capmate never contacts a server at runtime.
+
+## At a Glance
+
+- **Zero-setup audio** — Auto-follows the default mic and system output, mixes to 48 kHz mono, shares an occupied microphone, and degrades gracefully on device changes.
+- **Real-time local ASR** — Bundled `Whisper large-v3-turbo Q5_0` + `Silero VAD`; filters music and noise so no hallucinated captions appear, with a 0.5 s subtitle refresh.
+- **Truly transparent subtitles** — Always-on-top text-only overlay with no black bar, border, or shadow; switchable to a draggable card, with 6 s hold and adjustable size/position.
+- **Screen recording on demand** — Pick a display or window; audio-only mode never starts video encoding; video and mixed audio mux into one MP4.
+- **Compact, adaptable UI** — Auto-sizing main window, collapsible transcript history, minimize to Dock/taskbar, and a top mini-window (double-click to restore).
+- **Complete local output** — `WAV` / `MP4` plus `TXT`, `SRT`, `VTT`; tabbed settings, global hotkeys, and Metal / CUDA / Vulkan acceleration with CPU fallback.
 
 ## Highlights
 

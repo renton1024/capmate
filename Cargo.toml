@@ -4,7 +4,7 @@ version = "0.3.4"
 edition = "2024"
 license = "MIT"
 readme = "README.md"
-description = "Cross-platform local screen/audio recorder with real-time on-device ASR subtitles"
+description = "100% offline Rust/GPUI recorder: auto mic + system audio, local Whisper large-v3-turbo real-time floating subtitles, optional screen/window capture, WAV/MP4 + TXT/SRT/VTT. 完全离线：自动采集麦克风与系统声音，本地 Whisper 实时悬浮字幕，可选录屏，保存 WAV/MP4 与 TXT/SRT/VTT。"
 keywords = ["asr", "whisper", "subtitles", "screen-recording", "gpu"]
 categories = ["multimedia", "gui"]
 
