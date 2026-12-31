@@ -97,37 +97,35 @@ mod linux {
         let Some(screen) = conn.setup().roots.first() else {
             return;
         };
-        let Ok(name_atom) = conn
-            .intern_atom(false, b"_NET_WM_NAME")
-            .and_then(|r| r.reply())
-        else {
+        let atom = |name: &[u8]| -> Option<u32> {
+            let cookie = conn.intern_atom(false, name).ok()?;
+            cookie.reply().ok().map(|r| r.atom)
+        };
+        let Some(name_atom) = atom(b"_NET_WM_NAME") else {
             return;
         };
-        let Ok(utf8_atom) = conn
-            .intern_atom(false, b"UTF8_STRING")
-            .and_then(|r| r.reply())
-        else {
+        let Some(utf8_atom) = atom(b"UTF8_STRING") else {
             return;
         };
-        let Ok(delete_atom) = conn
-            .intern_atom(false, b"WM_DELETE_WINDOW")
-            .and_then(|r| r.reply())
-        else {
+        let Some(delete_atom) = atom(b"WM_DELETE_WINDOW") else {
             return;
         };
-        let Ok(tree) = conn.query_tree(screen.root).and_then(|r| r.reply()) else {
+        let Ok(cookie) = conn.query_tree(screen.root) else {
+            return;
+        };
+        let Ok(tree) = cookie.reply() else {
             return;
         };
         for win in tree.children {
-            let Ok(prop) = conn
-                .get_property(false, win, name_atom.atom, utf8_atom.atom, 0, 1024)
-                .and_then(|r| r.reply())
-            else {
+            let Ok(cookie) = conn.get_property(false, win, name_atom, utf8_atom, 0, 1024) else {
+                continue;
+            };
+            let Ok(prop) = cookie.reply() else {
                 continue;
             };
             if std::str::from_utf8(&prop.value).ok() == Some(title) {
-                let data = ClientMessageData::from([delete_atom.atom, 0, 0, 0, 0]);
-                let event = ClientMessageEvent::new(32, win, delete_atom.atom, data);
+                let data = ClientMessageData::from([delete_atom, 0, 0, 0, 0]);
+                let event = ClientMessageEvent::new(32, win, delete_atom, data);
                 let _ = conn.send_event(false, win, EventMask::NO_EVENT, event);
                 let _ = conn.flush();
             }
