@@ -225,7 +225,7 @@ capmate/
 
 ## Releases &amp; Automation
 
-Pushing a `v*.*.*` tag triggers the [Release workflow](.github/workflows/release.yml), which builds macOS, Windows, and Linux bundles, verifies the tag against `Cargo.toml`, extracts the matching section from `CHANGELOG.md`, and publishes a GitHub Release with all archives attached. You can also trigger it manually via **Run workflow** and entering a tag such as `v0.3.4`.
+Pushing a `v*.*.*` tag triggers the [Release workflow](.github/workflows/release.yml), which builds macOS, Windows, and Linux bundles, verifies the tag against `Cargo.toml`, extracts the matching section from `CHANGELOG.md`, and publishes a GitHub Release with all archives attached. You can also trigger it manually via **Run workflow** and entering a tag such as `v0.3.5`.
 
 ## Contributing
 

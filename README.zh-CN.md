@@ -229,7 +229,7 @@ capmate/
 
 ## 自动构建与版本发布
 
-推送 `v*.*.*` 标签会触发 [Release 工作流](.github/workflows/release.yml)：自动构建 macOS / Windows / Linux 三个平台的离线安装包，校验标签与 `Cargo.toml` 版本一致，从 `CHANGELOG.md` 提取对应版本的更新说明，并创建附带全部归档文件的 GitHub Release。也可在 Actions 页面手动点击 **Run workflow** 并填写版本号（如 `v0.3.4`）触发发布。
+推送 `v*.*.*` 标签会触发 [Release 工作流](.github/workflows/release.yml)：自动构建 macOS / Windows / Linux 三个平台的离线安装包，校验标签与 `Cargo.toml` 版本一致，从 `CHANGELOG.md` 提取对应版本的更新说明，并创建附带全部归档文件的 GitHub Release。也可在 Actions 页面手动点击 **Run workflow** 并填写版本号（如 `v0.3.5`）触发发布。
 
 ## 贡献
 

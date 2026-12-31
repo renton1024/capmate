@@ -2,6 +2,13 @@
 
 All notable changes to Capmate are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.5] - 2026-12-31
+
+### Changed
+- 重新设计 Capmate 品牌 Logo：黑底银灰极简风格（双同心银白金属弧 + 中央声波条 + 青色实时指示点），替换此前对比偏生硬的蓝绿粗环版本。
+- 由新的 `assets/capmate-logo.svg` 统一派生 1024×1024 透明 PNG 与 macOS `AppIcon.icns`，README 与三平台离线安装包同步使用新图标。
+- 版本号提升至 `0.3.5`。
+
 ## [0.3.4] - 2026-12-30
 
 ### Fixed

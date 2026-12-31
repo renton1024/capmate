@@ -1,26 +1,59 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Capmate logo">
   <defs>
-    <linearGradient id="capmate-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#6C7BFF"/>
-      <stop offset="55%" stop-color="#4E8BFF"/>
-      <stop offset="100%" stop-color="#3DD6C4"/>
-    </linearGradient>
-    <linearGradient id="capmate-bars" x1="0" y1="0" x2="0" y2="1">
+    <radialGradient id="cm-bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#1E2026"/>
+      <stop offset="62%" stop-color="#121318"/>
+      <stop offset="100%" stop-color="#090A0D"/>
+    </radialGradient>
+    <linearGradient id="cm-metal" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#D7F9F3"/>
+      <stop offset="28%" stop-color="#E4E8EF"/>
+      <stop offset="52%" stop-color="#9BA3B0"/>
+      <stop offset="74%" stop-color="#E8ECF2"/>
+      <stop offset="100%" stop-color="#B6BDC9"/>
     </linearGradient>
+    <linearGradient id="cm-bars" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#EDF1F6"/>
+      <stop offset="100%" stop-color="#AEB6C2"/>
+    </linearGradient>
+    <radialGradient id="cm-dot" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4BEEFF"/>
+      <stop offset="100%" stop-color="#00B8DC"/>
+    </radialGradient>
+    <filter id="cm-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="9" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="cm-dot-glow" x="-180%" y="-180%" width="460%" height="460%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#capmate-bg)"/>
-  <rect x="8" y="8" width="496" height="496" rx="110" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
-  <!-- Open "C" aperture: capture + caption -->
-  <path d="M 346.5 165.5 A 128 128 0 1 0 346.5 346.5" fill="none" stroke="#0B0D13" stroke-width="42" stroke-linecap="round"/>
-  <!-- Audio waveform inside the aperture -->
-  <g fill="url(#capmate-bars)">
-    <rect x="196" y="214" width="22" height="84" rx="11"/>
-    <rect x="235" y="178" width="22" height="156" rx="11"/>
-    <rect x="274" y="204" width="22" height="104" rx="11"/>
-    <rect x="313" y="232" width="22" height="48" rx="11"/>
+
+  <rect width="512" height="512" rx="116" fill="url(#cm-bg)"/>
+  <rect x="3" y="3" width="506" height="506" rx="113" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+
+  <!-- Twin concentric capture arcs, mirrored left and right -->
+  <g fill="none" stroke="url(#cm-metal)" stroke-width="16" stroke-linecap="round">
+    <path d="M 160.7 139.2 A 150 150 0 0 0 160.7 372.8"/>
+    <path d="M 188.5 164.5 A 117 117 0 0 0 188.5 347.5"/>
+    <path d="M 351.3 139.2 A 150 150 0 0 1 351.3 372.8"/>
+    <path d="M 323.5 164.5 A 117 117 0 0 1 323.5 347.5"/>
   </g>
-  <!-- Subtitle baseline -->
-  <rect x="196" y="350" width="108" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.8"/>
+
+  <!-- Centered audio waveform -->
+  <g fill="url(#cm-bars)">
+    <rect x="196" y="234" width="15" height="60" rx="7.5"/>
+    <rect x="222" y="212" width="15" height="104" rx="7.5"/>
+    <rect x="248.5" y="188" width="15" height="152" rx="7.5"/>
+    <rect x="275" y="212" width="15" height="104" rx="7.5"/>
+    <rect x="301" y="234" width="15" height="60" rx="7.5"/>
+  </g>
+
+  <!-- Live indicator -->
+  <circle cx="256" cy="360" r="14" fill="#00D2F0" fill-opacity="0.35" filter="url(#cm-dot-glow)"/>
+  <circle cx="256" cy="360" r="9" fill="url(#cm-dot)" filter="url(#cm-glow)"/>
 </svg>
