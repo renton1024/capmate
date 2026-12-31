@@ -138,6 +138,11 @@ jobs:
           bash scripts/fetch-libcrispasr.sh
           bash scripts/fetch-ffmpeg.sh
 
+      - name: Add Windows ASR runtime to PATH
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "$(cygpath -w "$GITHUB_WORKSPACE/resources/lib")" >> "$GITHUB_PATH"
+
       - name: Verify formatting, lints, and tests
         run: |
           cargo fmt --all -- --check

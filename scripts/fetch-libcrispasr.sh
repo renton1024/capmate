@@ -64,6 +64,13 @@ fi
 find "$TMP" -type d -name lib -print0 | while IFS= read -r -d '' libdir; do
   cp -a "$libdir/." "$DEST/"
 done
+
+# The Windows archive has no `lib/` directory: its MSVC import library lives
+# under `src/Release/` and the runtime DLLs under `bin/`.
+if [ "$OS" = "Windows" ]; then
+  find "$TMP" -type f -name '*.dll' -exec cp -f {} "$DEST/" \;
+  find "$TMP" -type f -path '*/src/Release/crispasr.lib' -exec cp -f {} "$DEST/" \;
+fi
 find "$TMP" -maxdepth 3 \( -name LICENSE -o -name THIRD_PARTY_NOTICES.txt \) -print0 | while IFS= read -r -d '' doc; do
   cp -f "$doc" "$DEST/"
 done

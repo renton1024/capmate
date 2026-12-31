@@ -41,6 +41,11 @@ jobs:
       - name: Prepare prebuilt ASR runtime
         run: bash scripts/fetch-libcrispasr.sh
 
+      - name: Add Windows ASR runtime to PATH
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "$(cygpath -w "$GITHUB_WORKSPACE/resources/lib")" >> "$GITHUB_PATH"
+
       - name: Format check
         run: cargo fmt --all -- --check
 
