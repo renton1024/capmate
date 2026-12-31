@@ -46,7 +46,15 @@ if [[ "$URL" == *.zip ]]; then
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   curl -fL --retry 3 -o "$TMP/ffmpeg.zip" "$URL"
-  unzip -j -o "$TMP/ffmpeg.zip" '*/bin/ffmpeg.exe' -d "$DEST" >/dev/null
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -j -o "$TMP/ffmpeg.zip" '*/bin/ffmpeg.exe' -d "$DEST" >/dev/null
+  else
+    # Windows Git Bash does not ship unzip; use PowerShell's Expand-Archive.
+    WIN_TMP="$(cygpath -w "$TMP")"
+    WIN_DEST="$(cygpath -w "$DEST")"
+    powershell.exe -NoProfile -Command \
+      "Expand-Archive -Force -LiteralPath '$WIN_TMP\ffmpeg.zip' -DestinationPath '$WIN_TMP\out'; Get-ChildItem -LiteralPath '$WIN_TMP\out' -Recurse -Filter ffmpeg.exe | Select-Object -First 1 | Copy-Item -Destination (Join-Path '$WIN_DEST' 'ffmpeg.exe') -Force"
+  fi
 else
   curl -fL --retry 3 -o "$TARGET.part" "$URL"
   mv "$TARGET.part" "$TARGET"

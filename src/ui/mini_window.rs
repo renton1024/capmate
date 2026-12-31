@@ -64,7 +64,11 @@ impl Render for MiniWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Keep the native title hidden while preserving an NSWindow title so
         // the window can be closed reliably when restoring the main window.
+        // This API is macOS-only in gpui 0.3.
+        #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
         let state = self.state.read(cx).clone();
         let recording = state.phase == Phase::Recording;
         let (dot, label, fg) = match state.phase {
