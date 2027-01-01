@@ -116,6 +116,11 @@ mod tests {
 
     #[test]
     fn encoder_finalizes_when_senders_drop() {
+        // CI does not bundle FFmpeg; the test only runs when the binary is present.
+        if !crate::config::ffmpeg_path().is_file() {
+            eprintln!("skipping encoder_finalizes_when_senders_drop: FFmpeg not present");
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("capmate-encoder-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let output = dir.join("out.mp4");
