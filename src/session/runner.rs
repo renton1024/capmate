@@ -204,9 +204,13 @@ impl Runner {
             anyhow::bail!("本地模型仍在加载，请稍候再开始录制");
         }
         let settings = self.sink.settings();
-        let with_video = state.record_video && settings.save_video;
+        let mut with_video = state.record_video && settings.save_video;
         if with_video && !sources::screen_capture_authorized() {
-            anyhow::bail!("{}", sources::PERMISSION_HINT);
+            // Audio capture and ASR must never be blocked by screen-recording
+            // permissions: degrade to pure audio with a concise notice.
+            with_video = false;
+            self.sink
+                .update(|s| s.error = Some("屏幕录制权限未生效，已按纯音频模式开始录制".into()));
         }
         let target = if with_video {
             if state.selected.is_none() && state.sources.is_empty() {

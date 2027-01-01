@@ -14,12 +14,21 @@
 use crate::asr::{align::is_duplicate_line, hallucination::is_suspicious};
 use std::time::{Duration, Instant};
 
-/// Every authoritative line stays visible for at least 3 seconds.
-pub const MIN_LINE_HOLD: Duration = Duration::from_secs(3);
+/// Short authoritative lines stay visible for at least 4 seconds; longer
+/// sentences get proportionally more reading time (up to 12 seconds).
+pub const MIN_LINE_HOLD: Duration = Duration::from_secs(4);
 /// Keep the final subtitle visible after speech stops.
-pub const IDLE_HOLD: Duration = Duration::from_secs(6);
-/// The overlay always reserves room for two lines.
-pub const MAX_VISIBLE_LINES: usize = 2;
+pub const IDLE_HOLD: Duration = Duration::from_secs(15);
+
+/// Reading-time hold for a committed line, scaled by its length.
+pub fn min_line_hold(text: &str) -> Duration {
+    let chars = text.chars().count();
+    Duration::from_secs_f64((chars as f64 / 3.5).clamp(MIN_LINE_HOLD.as_secs_f64(), 12.0))
+}
+
+/// Maximum logical rows shown at once: committed line plus up to two draft
+/// sentences (a sentence-final mark starts a new row).
+pub const MAX_VISIBLE_LINES: usize = 3;
 
 #[derive(Clone, Debug)]
 struct CommittedLine {
@@ -80,7 +89,7 @@ impl SubtitleQueue {
         if text.is_empty() || is_suspicious(text) {
             return None;
         }
-        let next = recent_sentences(text).to_string();
+        let next = recent_sentences(text);
         if self.draft == next {
             return None;
         }
@@ -97,6 +106,7 @@ impl SubtitleQueue {
                 text,
                 shown_at: now,
             });
+            self.hold_until = Some(now + IDLE_HOLD);
         }
         if self.hold_until.is_some_and(|until| now >= until) {
             self.hold_until = None;
@@ -108,8 +118,21 @@ impl SubtitleQueue {
         if let Some(line) = &self.committed {
             parts.push(line.text.as_str());
         }
-        if !self.draft.is_empty() && !parts.iter().any(|p| renders_same_line(p, &self.draft)) {
-            parts.push(self.draft.as_str());
+        // A period inside the live hypothesis must start a new row while the
+        // completed sentence stays visible above it. Skip any draft row that
+        // merely repeats an already-visible committed line.
+        for draft_line in self.draft.lines() {
+            let draft_line = draft_line.trim();
+            if draft_line.is_empty() {
+                continue;
+            }
+            if parts.iter().any(|p| renders_same_line(p, draft_line)) {
+                continue;
+            }
+            parts.push(draft_line);
+            if parts.len() >= MAX_VISIBLE_LINES {
+                break;
+            }
         }
         let next = parts.join("\n");
         if next == self.last_render {
@@ -122,7 +145,7 @@ impl SubtitleQueue {
     fn committed_expired(&self, now: Instant) -> bool {
         self.committed
             .as_ref()
-            .is_none_or(|line| now.duration_since(line.shown_at) >= MIN_LINE_HOLD)
+            .is_none_or(|line| now.duration_since(line.shown_at) >= min_line_hold(&line.text))
     }
 
     fn is_duplicate_committed(&self, text: &str) -> bool {
@@ -152,39 +175,58 @@ fn renders_same_line(committed: &str, draft: &str) -> bool {
     !a.is_empty() && (a == b || a.contains(&b))
 }
 
-/// Keep the live overlay focused on the sentence being spoken right now
-/// instead of printing a growing 10-second paragraph that scrolls out of view.
-fn recent_sentences(text: &str) -> &str {
+/// Keep the last two sentences of the live hypothesis, inserting a newline at
+/// every sentence-final mark. A period therefore starts a new subtitle row
+/// while the completed sentence stays visible above instead of disappearing.
+fn recent_sentences(text: &str) -> String {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut starts = Vec::new();
+    let mut ends = Vec::new();
     for (i, &(_, c)) in chars.iter().enumerate() {
-        if matches!(c, '。' | '！' | '？' | '!' | '?' | '；' | ';') {
-            starts.push(chars[i].0 + c.len_utf8());
+        if is_sentence_final(c) {
+            ends.push(chars[i].0 + c.len_utf8());
         }
     }
-    // Prefer the sentence currently being spoken. A hypothesis that ends with
-    // punctuation has nothing after the last delimiter, so fall back to the
-    // last complete sentence rather than returning an empty string.
-    let start = starts
-        .iter()
-        .rev()
-        .find(|&&pos| text[pos..].chars().count() >= 4)
-        .copied()
-        .or_else(|| starts.iter().rev().nth(1).copied())
-        .unwrap_or(0);
+    // Count non-empty sentence fragments. A hypothesis ending with a period
+    // has no trailing unfinished fragment, so keep the last two *non-empty*
+    // sentences in both cases.
+    let trailing_punct = text
+        .trim_end()
+        .chars()
+        .last()
+        .is_some_and(is_sentence_final);
+    let sentences = ends.len() + usize::from(!trailing_punct);
+    let start = if sentences <= 2 {
+        0
+    } else {
+        ends.get(sentences - 3).copied().unwrap_or(0)
+    };
     let tail = &text[start..];
     let len = tail.chars().count();
-    if len > 60 {
-        let drop = len - 60;
+    let tail = if len > 60 {
         let byte_drop = tail
             .char_indices()
-            .nth(drop)
+            .nth(len - 60)
             .map(|(i, _)| i)
             .unwrap_or(tail.len());
         &tail[byte_drop..]
     } else {
         tail
+    };
+    let mut out = String::with_capacity(tail.len() + 2);
+    for (i, c) in tail.char_indices() {
+        out.push(c);
+        if is_sentence_final(c) {
+            let rest = &tail[i + c.len_utf8()..];
+            if !rest.is_empty() && !rest.chars().next().is_some_and(char::is_whitespace) {
+                out.push('\n');
+            }
+        }
     }
+    out
+}
+
+fn is_sentence_final(c: char) -> bool {
+    matches!(c, '。' | '！' | '？' | '；' | '!' | '?' | ';')
 }
 
 #[cfg(test)]
@@ -192,13 +234,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_only_recent_sentences_in_draft() {
+    fn keeps_two_recent_sentences_in_draft() {
         let s = "第一句很长的话。第二句也很长。第三句正在进行。";
-        assert_eq!(recent_sentences(s), "第三句正在进行。");
+        assert_eq!(recent_sentences(s), "第二句也很长。\n第三句正在进行。");
+        assert_eq!(
+            recent_sentences("第一句。第二句也很长。第三句正在进行"),
+            "第二句也很长。\n第三句正在进行"
+        );
         let s2 = "刚才的已经结束。现在正在说的这一句还没有标点";
-        assert_eq!(recent_sentences(s2), "现在正在说的这一句还没有标点");
+        assert_eq!(
+            recent_sentences(s2),
+            "刚才的已经结束。\n现在正在说的这一句还没有标点"
+        );
         let s3 = "已经确认的一句。现在正在说";
-        assert_eq!(recent_sentences(s3), "现在正在说");
+        assert_eq!(recent_sentences(s3), "已经确认的一句。\n现在正在说");
         // A hypothesis ending with punctuation must never collapse to empty.
         assert_eq!(recent_sentences("今天。"), "今天。");
         assert_eq!(
@@ -208,7 +257,24 @@ mod tests {
     }
 
     #[test]
-    fn keeps_each_line_at_least_three_seconds() {
+    fn period_in_draft_starts_a_new_row_without_duplicating_committed() {
+        let mut q = SubtitleQueue::default();
+        let t0 = Instant::now();
+        q.push_committed("第一句。", t0);
+        assert_eq!(
+            q.set_draft("第一句。第二句正在说", t0 + Duration::from_millis(500))
+                .as_deref(),
+            Some("第一句。\n第二句正在说")
+        );
+        assert_eq!(
+            q.set_draft("第一句。第二句也说完了。", t0 + Duration::from_millis(1000))
+                .as_deref(),
+            Some("第一句。\n第二句也说完了。")
+        );
+    }
+
+    #[test]
+    fn keeps_each_line_at_least_four_seconds() {
         let mut q = SubtitleQueue::default();
         let t0 = Instant::now();
         assert_eq!(
@@ -228,10 +294,28 @@ mod tests {
                 .as_deref(),
             Some("第一句话")
         );
-        assert_eq!(q.tick(t0 + Duration::from_millis(2900)), None);
+        assert_eq!(q.tick(t0 + Duration::from_millis(3900)), None);
         assert_eq!(
-            q.tick(t0 + Duration::from_millis(3400)).as_deref(),
+            q.tick(t0 + Duration::from_millis(4400)).as_deref(),
             Some("第二句话")
+        );
+    }
+
+    #[test]
+    fn long_line_gets_longer_reading_time() {
+        let text = "今天我们来测试一下子幕的自动换行和停留时间，希望长句在屏幕上有足够的阅读时间。";
+        assert!(min_line_hold(text) >= Duration::from_secs(10));
+        let mut q = SubtitleQueue::default();
+        let t0 = Instant::now();
+        q.push_committed(text, t0);
+        assert_eq!(
+            q.push_committed("下一句", t0 + Duration::from_secs(6)),
+            None
+        );
+        assert_eq!(q.tick(t0 + Duration::from_secs(8)), None);
+        assert_eq!(
+            q.tick(t0 + Duration::from_secs(12)).as_deref(),
+            Some("下一句")
         );
     }
 
@@ -304,5 +388,68 @@ mod tests {
         q.push_committed("最后一句话", t0);
         assert_eq!(q.tick(t0 + IDLE_HOLD - Duration::from_secs(1)), None);
         assert_eq!(q.tick(t0 + IDLE_HOLD).as_deref(), Some(""));
+    }
+
+    /// Deterministic stand-in for the ASR stream: feed progressively growing
+    /// hypotheses every 0.5 s and check both the queue output and the visual
+    /// line layout at each step, with no audio capture or live recording.
+    #[test]
+    fn simulated_asr_timeline_wraps_on_period_and_length() {
+        use crate::ui::subtitle_window::layout_subtitle_lines;
+
+        let max_units = 27.0; // 26 px font on the 1040 px overlay
+        let mut q = SubtitleQueue::default();
+        let t0 = Instant::now();
+        let frames: &[(u64, &str)] = &[
+            (0, "今天天气很好"),
+            (500, "今天天气很好。"),
+            (1000, "今天天气很好。我们来测试字幕换行"),
+            (1500, "今天天气很好。我们来测试字幕换行效果。"),
+        ];
+        let mut rendered = String::new();
+        for &(ms, hypothesis) in frames {
+            if let Some(next) = q.set_draft(hypothesis, t0 + Duration::from_millis(ms)) {
+                rendered = next;
+            }
+            let lines = layout_subtitle_lines(&rendered, max_units);
+            assert!(!lines.is_empty(), "frame {ms}");
+            assert!(
+                lines
+                    .iter()
+                    .all(|l| l.chars().count() <= max_units as usize),
+                "frame {ms}: {lines:?}"
+            );
+        }
+        // A period starts a new row while the completed sentence stays above.
+        assert_eq!(rendered, "今天天气很好。\n我们来测试字幕换行效果。");
+        assert_eq!(layout_subtitle_lines(&rendered, max_units).len(), 2);
+
+        // Commit the first sentence, then let a long hypothesis grow.
+        q.push_committed("今天天气很好。", t0 + Duration::from_millis(2000));
+        let long_hypothesis = "今天天气很好。我们来测试字幕换行效果。这句话比较长，中间还有逗号，但是超过一定长度之后也应该自动折成两行显示";
+        let next = q
+            .set_draft(long_hypothesis, t0 + Duration::from_millis(2500))
+            .expect("long hypothesis should render");
+        let lines = layout_subtitle_lines(&next, max_units);
+        assert_eq!(lines.len(), 4, "expected period + length wraps: {lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.chars().count() <= max_units as usize)
+        );
+        assert_eq!(lines[0], "今天天气很好。");
+        assert_eq!(lines[1], "我们来测试字幕换行效果。");
+        assert_eq!(
+            format!("{}{}", lines[2], lines[3]),
+            "这句话比较长，中间还有逗号，但是超过一定长度之后也应该自动折成两行显示"
+        );
+
+        // Authoritative hold is length-based; overlay clears after idle hold.
+        assert_eq!(q.tick(t0 + Duration::from_millis(5500)), None);
+        assert_eq!(
+            q.tick(t0 + Duration::from_millis(2500) + IDLE_HOLD)
+                .as_deref(),
+            Some("")
+        );
     }
 }

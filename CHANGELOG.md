@@ -4,11 +4,16 @@ All notable changes to Capmate are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-01
+
 ### Fixed
 - Fixed several clipped UI edges: the third item of the audio source popup menu, the video encoding card in Settings → Recording, the Splash footer text, header icon buttons pressing against their borders, main-window height when both error and notice banners are shown, and long lines overflowing the history/subtitle panels.
 - Fixed startup Splash timing: the native splash window is created before model loading begins, stays visible for at least 900 ms, and advances its displayed progress smoothly during blocking model initialization.
 - Fixed repeated macOS screen-recording permission prompts: preflight before enumerating sources, a single authorization request, Chinese guidance with a one-click **Open System Settings** button, and a consistent ad-hoc bundle identifier (`local.capmate.app`).
 - Fixed recording stop hanging on "Saving…": release the retained video sender before joining the FFmpeg encoder, add a 20 s encoder timeout fallback, and add a regression test (`encoder_finalizes_when_senders_drop`).
+- Fixed subtitle layout and hold timing: sentence-final punctuation (。！？；!?; and standalone `.`) now always starts a new line, overlong lines wrap at clause punctuation or the overlay width instead of running off the edge, and live drafts keep the previous sentence on the row above; authoritative lines stay 4–12 s based on reading length and the final caption holds 15 s after speech stops; pending lines refresh the idle timer on promotion.
+- Fixed audio-only recording being blocked when screen recording permission was inactive: it now degrades to pure audio with a concise notice. Long status banners wrap and grow the main window instead of being clipped.
+- Fixed subtitle line breaking: sentence-final punctuation (。！？；!?; and standalone `.`) now always starts a new line, overlong sentences wrap at clause punctuation or the overlay's width limit, and completed sentences stay on the row above a growing draft. Added deterministic simulated-ASR timeline tests covering period/length wrapping, reading-time hold, and idle clearing.
 
 ### Changed
 - Refreshed both READMEs and interface screenshots to match the current UI, and documented macOS 15+ split Screen & System Audio Recording / System Audio Only permissions.

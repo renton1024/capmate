@@ -429,12 +429,13 @@ mod tests {
             ring: AudioRing::default(),
             subtitles: SubtitleQueue::default(),
         };
+        assert!(SUBTITLE_HOLD >= Duration::from_secs(12));
         engine.show_subtitle("保持显示的中文".into());
         engine.expire_subtitle();
         assert_eq!(sink.snapshot().subtitle, "保持显示的中文");
-        std::thread::sleep(SUBTITLE_HOLD + Duration::from_millis(150));
+        std::thread::sleep(Duration::from_secs(2));
         engine.expire_subtitle();
-        assert!(sink.snapshot().subtitle.is_empty());
+        assert_eq!(sink.snapshot().subtitle, "保持显示的中文");
     }
 
     #[test]

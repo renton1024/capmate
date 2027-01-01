@@ -22,7 +22,7 @@ pub struct MainWindow {
     session: Session,
     state: Entity<UiState>,
     window_handle: Option<AnyWindowHandle>,
-    layout_flags: Option<(bool, usize)>,
+    layout_flags: Option<(bool, f32)>,
 }
 
 impl MainWindow {
@@ -33,12 +33,17 @@ impl MainWindow {
             |this: &mut Self, entity: Entity<UiState>, cx: &mut Context<Self>| {
                 let s = entity.read(cx);
                 let expanded = !s.transcript_collapsed;
-                let banners = usize::from(s.error.is_some()) + usize::from(s.notice.is_some());
-                let flags = (expanded, banners);
+                let banner_h = s
+                    .error
+                    .as_deref()
+                    .map(|err| banner_height(&display_error(err)))
+                    .unwrap_or(0.0)
+                    + s.notice.as_deref().map(banner_height).unwrap_or(0.0);
+                let flags = (expanded, banner_h);
                 if this.layout_flags != Some(flags) {
                     this.layout_flags = Some(flags);
                     if let Some(handle) = this.window_handle {
-                        let height = content_height(expanded, banners);
+                        let height = content_height(expanded, banner_h);
                         let _ = handle.update(cx, |_, window, _| {
                             window.resize(size(px(window_manager::MAIN_WIDTH), px(height)));
                         });
@@ -59,11 +64,27 @@ impl MainWindow {
 
 /// Exact content height for the visible panels so collapsing the transcript
 /// immediately shrinks the native window.
-pub(crate) fn content_height(expanded: bool, banners: usize) -> f32 {
+pub(crate) fn content_height(expanded: bool, banner_h: f32) -> f32 {
     let mut h = PAD * 2.0 + HEADER_H + GAP + CONTROLS_H + GAP;
     h += transcript_panel::height(expanded);
-    h += banners as f32 * (GAP + BANNER_H);
+    if banner_h > 0.0 {
+        h += banner_h;
+    }
     h
+}
+
+fn display_error(err: &str) -> String {
+    if err == sources::PERMISSION_HINT {
+        "屏幕录制权限未生效 · 点击「录屏」查看授权指引".to_string()
+    } else {
+        err.to_string()
+    }
+}
+
+/// Banner height grows with wrapped text so long guidance is never clipped.
+fn banner_height(text: &str) -> f32 {
+    let lines = (text.chars().count() / 28 + 1).clamp(1, 3);
+    BANNER_H + (lines - 1) as f32 * 16.0 + GAP
 }
 
 impl Render for MainWindow {
@@ -85,13 +106,8 @@ impl Render for MainWindow {
             .gap(px(GAP))
             .child(header(&self.session, &state))
             .child(controls(&self.session, &state, recording, bounds))
-            .when_some(state.error.clone(), |this, err| {
-                let text = if err == sources::PERMISSION_HINT {
-                    "屏幕录制权限未生效 · 点击「录屏」查看授权指引".to_string()
-                } else {
-                    err
-                };
-                this.child(banner(text, theme::RECORD, theme::RECORD_SOFT))
+            .when_some(state.error.as_deref().map(display_error), |this, err| {
+                this.child(banner(err, theme::RECORD, theme::RECORD_SOFT))
             })
             .when_some(state.notice.clone(), |this, note| {
                 this.child(banner(note, theme::CYAN, theme::ACCENT_SOFT))
@@ -102,17 +118,17 @@ impl Render for MainWindow {
 
 fn banner(text: String, fg: u32, bg: u32) -> Div {
     div()
-        .h(px(BANNER_H))
+        .min_h(px(banner_height(&text)))
         .flex_shrink_0()
         .flex()
         .items_center()
         .px_3()
+        .py_1()
         .rounded(px(8.))
         .bg(rgb(bg))
         .text_xs()
         .text_color(rgb(fg))
-        .overflow_hidden()
-        .child(text)
+        .child(div().w_full().child(text))
 }
 
 fn header(session: &Session, state: &UiState) -> Div {
@@ -323,4 +339,16 @@ fn controls(session: &Session, state: &UiState, recording: bool, bounds: WindowB
                         ),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn banner_height_grows_with_wrapped_text() {
+        assert_eq!(banner_height("短提示"), BANNER_H + GAP);
+        let long = "系统播放声音采集不可用，当前仅录制另一路声音。请在「系统设置 → 隐私与安全性」中允许 Capmate 访问系统音频。";
+        assert!(banner_height(long) > BANNER_H + GAP + 16.0);
+    }
 }

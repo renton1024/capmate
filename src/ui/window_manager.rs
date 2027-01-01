@@ -109,7 +109,7 @@ pub fn open_main(cx: &mut App, session: Session) {
     cx.global_mut::<WindowHandles>().main_opened = true;
 
     let s = session.settings();
-    let height = main_window::content_height(!s.transcript_collapsed, 0);
+    let height = main_window::content_height(!s.transcript_collapsed, 0.0);
     let bounds = centered_bounds(cx, MAIN_WIDTH, height, false);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
