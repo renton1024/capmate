@@ -95,12 +95,15 @@ fn expanded(session: &Session, state: &UiState) -> Div {
                     .hover(|style| style.bg(rgb(theme::SURFACE_ALT)))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_xs()
                             .text_color(rgb(theme::CYAN))
                             .child(format_time(seg.start_sec)),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.))
                             .text_sm()
                             .text_color(rgb(theme::TEXT))
                             .child(seg.text.trim().to_string()),

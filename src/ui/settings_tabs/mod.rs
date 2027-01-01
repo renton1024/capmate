@@ -56,6 +56,7 @@ pub fn render(tab: SettingsTab, session: &Session, state: &UiState) -> impl Into
     div()
         .flex_1()
         .min_w(px(0.))
+        .min_h(px(0.))
         .overflow_y_scrollbar()
         .p_4()
         .child(body.flex_shrink_0())

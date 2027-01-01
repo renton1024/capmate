@@ -19,7 +19,7 @@ pub fn render(session: &Session, s: &Settings) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_2p5()
         .child(ctl::section(
             "录音音源",
             "自动跟随系统默认设备；勾选要录制的声音来源，录制中切换立即生效",
@@ -64,7 +64,7 @@ pub fn render(session: &Session, s: &Settings) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap_2p5()
                 .child(ctl::choice_row(
                     "帧率",
                     vec![

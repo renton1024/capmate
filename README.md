@@ -42,7 +42,7 @@ Everything you record and transcribe stays on your machine. The ASR model, Siler
 | Audio | **Zero-setup audio** | Auto-follows the default mic and system output, mixes to 48 kHz mono, shares an occupied microphone, and degrades gracefully on device changes. Switch **All / System only / Mic only** on the fly without interrupting a recording. |
 | ASR | **Real-time local ASR** | Bundled `Qwen3-ASR-1.7B (Q4_K)` + `Silero VAD`. VAD filters music, alerts and room noise before inference; sentence-level streaming refreshes the overlay every 0.5 s and commits authoritative text only on natural pauses. |
 | Overlay | **Text-only floating subtitles** | Always-on-top pure text with no background, bar, border, or shadow. Drag the text itself to reposition; captions hold for 6 s after speech stops, with two reserved lines and adjustable font size. |
-| Video | **Optional screen &amp; window capture** | Pick a display or window before each recording. Pure-audio mode never starts the capture or video-encoding pipeline. Video and mixed audio mux into a single MP4. |
+| Video | **Optional screen &amp; window capture** | Pick a display or window before each recording. Pure-audio mode never starts the capture or video-encoding pipeline. Video and mixed audio mux into a single MP4; if screen recording is not yet authorized, the picker shows a one-click link to macOS privacy settings instead of repeating permission prompts. |
 | UI | **Minimal, adaptive UI** | Startup splash with real model-loading progress, auto-sizing main window that shrinks when the transcript collapses, quick audio/source menus, and a top mini-window (double-click to restore). |
 | Output | **Complete local output** | `WAV` / `MP4` plus `TXT`, `SRT`, `VTT`; tabbed settings, global hotkeys, and Metal / CUDA / Vulkan acceleration with CPU fallback. |
 
@@ -87,7 +87,7 @@ Every screenshot below is from the real packaged app.
       <p align="center"><strong>Top mini-window</strong><br>Collapse the main UI into a 240 × 44 floating bar; double-click to restore.</p>
     </td>
     <td width="50%" valign="top">
-      <p align="center"><strong>Screen &amp; window picker</strong><br>The recording button pops up a list of displays and windows. Select one to start capturing that exact surface; video and audio are muxed into one MP4.</p>
+      <p align="center"><strong>Screen &amp; window picker</strong><br>The recording button pops up a list of displays and windows. Select one to start capturing that exact surface; video and audio are muxed into one MP4. Before permission is granted, it shows a Chinese guide and an **Open System Settings** button.</p>
     </td>
   </tr>
 </table>
@@ -176,17 +176,18 @@ cargo test
 
 1. **Launch** — the splash shows real model-loading progress; Capmate then waits in standby with no permission prompts on audio-only startup.
 2. **Click Start** (or press `⌘/Ctrl + ⇧ + R`) — microphone and system output are captured and mixed automatically, and floating subtitles appear above any app.
-3. **Switch sources or add video** — use the small audio button for All / System only / Mic only, or the recording button to pick a screen or window to capture.
-4. **Click Stop** — audio (`WAV`, or `MP4` when video is enabled) and transcript (`TXT`, `SRT`, `VTT`) are saved to your chosen folder.
+3. **Switch sources or add video** — use the small audio button for All / System only / Mic only, or the recording button to pick a screen or window to capture. On first use of screen capture, authorize Capmate via the **Open System Settings** button shown in the picker.
+4. **Click Stop** — audio (`WAV`, plus `MP4` when video is enabled) and transcript (`TXT`, `SRT`, `VTT`) are saved to your chosen folder.
 
 ### Output files
 
 ```text
 ~/Documents/Capmate/
-├── capmate-20261231-211300-audio.wav       # audio-only mode (MP4 when recording video)
+├── capmate-20261231-211300-audio.wav       # captured audio (always written)
 ├── capmate-20261231-211300-audio.txt       # plain text transcript
 ├── capmate-20261231-211300-audio.srt       # SubRip subtitles with timestamps
-└── capmate-20261231-211300-audio.vtt       # WebVTT subtitles with timestamps
+├── capmate-20261231-211300-audio.vtt       # WebVTT subtitles with timestamps
+└── capmate-20261231-211300-video.mp4       # only when screen/window recording is enabled
 ```
 
 ## Keyboard Shortcuts
@@ -212,6 +213,8 @@ All actions are also available from the native macOS / Windows / Linux menu bar.
 | Linux | PipeWire / PulseAudio monitor sources | X11 / portal capture | CI build; runtime verification welcome |
 
 Permissions are requested **only when needed**: launching Capmate or using audio-only transcription shows no macOS permission prompt. Screen Recording is requested once when you explicitly enable screen capture.
+
+> **macOS 15+ Fine-Grained Permissions:** **Screen & System Audio Recording** and **System Audio Only** are separate entries in Privacy & Security. Transcribing system audio needs only the latter; capturing a display or window requires Capmate to be enabled under the former (`Privacy & Security → Screen & System Audio Recording`). If a local rebuild (ad-hoc signing) changes the app's signature, toggle Capmate off and on again in that pane so the authorization rebinds to the current `Capmate.app`.
 
 ## Privacy First
 

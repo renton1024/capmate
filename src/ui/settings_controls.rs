@@ -10,11 +10,11 @@ use gpui_kit_assets::IconName;
 
 pub fn section(title: &str, caption: &str, content: Div) -> Div {
     components::card()
-        .p_3()
+        .p(px(10.))
         .flex_shrink_0()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap_2p5()
         .child(
             div()
                 .flex()

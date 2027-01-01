@@ -18,15 +18,15 @@ pub mod transcript_panel;
 pub mod window_manager;
 
 use crate::session::Session;
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Global, Task};
 
 #[derive(Clone)]
 pub struct SessionHandle(pub Session);
 
 impl Global for SessionHandle {}
 
-pub fn open_splash(cx: &mut App) {
-    window_manager::open_splash(cx);
+pub fn open_splash(cx: &mut App) -> Task<()> {
+    window_manager::open_splash(cx)
 }
 
 pub fn open_windows(cx: &mut App, session: Session) {

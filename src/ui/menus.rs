@@ -3,6 +3,7 @@
 //! against the compact main window.
 
 use crate::{
+    capture::sources,
     session::{Command, Session},
     settings::{AudioSourceMode, Settings},
     state::{GlobalUiState, Phase, UiState},
@@ -18,7 +19,8 @@ use gpui_kit_assets::IconName;
 const AUDIO_TITLE: &str = "Capmate Audio Menu";
 const SOURCE_TITLE: &str = "Capmate Source Menu";
 const AUDIO_WIDTH: f32 = 224.;
-const AUDIO_HEIGHT: f32 = 144.;
+// p_2 (16) + title (16) + gap_2 (8) + 3 × 36 rows + 2 × gap_1 (8) + border (2) = 158
+const AUDIO_HEIGHT: f32 = 168.;
 const SOURCE_WIDTH: f32 = 380.;
 const SOURCE_HEIGHT: f32 = 320.;
 
@@ -150,7 +152,8 @@ fn place_audio(cx: &App, anchor: Bounds<Pixels>) -> Bounds<Pixels> {
     let w = px(AUDIO_WIDTH);
     let h = px(AUDIO_HEIGHT);
     let mut x = anchor.origin.x + anchor.size.width - w - px(20.);
-    let mut y = anchor.origin.y + px(106.);
+    // Below the header + controls row so the popup never covers its trigger.
+    let mut y = anchor.origin.y + px(146.);
     if let Some(display) = cx.primary_display() {
         let d = display.visible_bounds();
         x = x
@@ -299,13 +302,30 @@ impl Render for SourceMenu {
         hide_titlebar(window);
         let state = self.state.read(cx).clone();
         let mut list = div().flex().flex_col().gap_1();
+        let permission_missing = state.error.as_deref() == Some(sources::PERMISSION_HINT);
         if state.sources.is_empty() {
             list = list.child(
                 div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .p_3()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child("正在读取屏幕与窗口列表…"),
+                    .child(div().text_xs().text_color(rgb(theme::MUTED)).child(
+                        if permission_missing {
+                            "尚未获得屏幕录制权限。完成授权后请退出并重新打开 Capmate。"
+                        } else {
+                            "正在读取屏幕与窗口列表…"
+                        },
+                    ))
+                    .when(permission_missing, |this| {
+                        this.child(
+                            gpui_kit::component::button::Button::new("menu-open-privacy")
+                                .icon(IconName::Settings2)
+                                .label("打开系统设置")
+                                .compact()
+                                .on_click(|_, _, _| sources::open_privacy_settings()),
+                        )
+                    }),
             );
         }
         for (idx, option) in state.sources.iter().enumerate() {
@@ -400,7 +420,13 @@ impl Render for SourceMenu {
                             .on_click(move |_, _, _| refresh.send(Command::OpenSourcePicker)),
                     ),
             )
-            .child(div().flex_1().overflow_y_scrollbar().child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scrollbar()
+                    .child(list),
+            )
             .child(
                 div()
                     .text_xs()

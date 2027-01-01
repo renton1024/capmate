@@ -2,6 +2,7 @@
 //! and a collapsible transcript history. The window height follows its content.
 
 use crate::{
+    capture::sources,
     session::Session,
     state::{GlobalUiState, Phase, UiState},
     ui::{
@@ -11,8 +12,8 @@ use crate::{
 use gpui_kit::{AnyWindowHandle, component::button::Button, prelude::*, size, *};
 use gpui_kit_assets::IconName;
 
-const HEADER_H: f32 = 28.;
-const CONTROLS_H: f32 = 48.;
+const HEADER_H: f32 = 34.;
+const CONTROLS_H: f32 = 50.;
 const BANNER_H: f32 = 32.;
 const PAD: f32 = 10.;
 const GAP: f32 = 8.;
@@ -21,7 +22,7 @@ pub struct MainWindow {
     session: Session,
     state: Entity<UiState>,
     window_handle: Option<AnyWindowHandle>,
-    layout_flags: Option<(bool, bool)>,
+    layout_flags: Option<(bool, usize)>,
 }
 
 impl MainWindow {
@@ -32,12 +33,12 @@ impl MainWindow {
             |this: &mut Self, entity: Entity<UiState>, cx: &mut Context<Self>| {
                 let s = entity.read(cx);
                 let expanded = !s.transcript_collapsed;
-                let banner = s.error.is_some() || s.notice.is_some();
-                let flags = (expanded, banner);
+                let banners = usize::from(s.error.is_some()) + usize::from(s.notice.is_some());
+                let flags = (expanded, banners);
                 if this.layout_flags != Some(flags) {
                     this.layout_flags = Some(flags);
                     if let Some(handle) = this.window_handle {
-                        let height = content_height(expanded, banner);
+                        let height = content_height(expanded, banners);
                         let _ = handle.update(cx, |_, window, _| {
                             window.resize(size(px(window_manager::MAIN_WIDTH), px(height)));
                         });
@@ -58,12 +59,10 @@ impl MainWindow {
 
 /// Exact content height for the visible panels so collapsing the transcript
 /// immediately shrinks the native window.
-pub(crate) fn content_height(expanded: bool, banner: bool) -> f32 {
+pub(crate) fn content_height(expanded: bool, banners: usize) -> f32 {
     let mut h = PAD * 2.0 + HEADER_H + GAP + CONTROLS_H + GAP;
     h += transcript_panel::height(expanded);
-    if banner {
-        h += GAP + BANNER_H;
-    }
+    h += banners as f32 * (GAP + BANNER_H);
     h
 }
 
@@ -87,7 +86,12 @@ impl Render for MainWindow {
             .child(header(&self.session, &state))
             .child(controls(&self.session, &state, recording, bounds))
             .when_some(state.error.clone(), |this, err| {
-                this.child(banner(err, theme::RECORD, theme::RECORD_SOFT))
+                let text = if err == sources::PERMISSION_HINT {
+                    "屏幕录制权限未生效 · 点击「录屏」查看授权指引".to_string()
+                } else {
+                    err
+                };
+                this.child(banner(text, theme::RECORD, theme::RECORD_SOFT))
             })
             .when_some(state.notice.clone(), |this, note| {
                 this.child(banner(note, theme::CYAN, theme::ACCENT_SOFT))

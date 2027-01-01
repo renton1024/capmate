@@ -6,12 +6,16 @@ use crate::{
 };
 use gpui_kit::*;
 use gpui_kit_assets::IconName;
+use std::time::{Duration, Instant};
 
 const TITLE: &str = "Capmate Splash";
-const WIDTH: f32 = 360.;
+const WIDTH: f32 = 400.;
 const HEIGHT: f32 = 196.;
 
-pub fn open(cx: &mut App) {
+/// Opens the native splash window and resolves once it exists on screen.
+/// Startup waits for this task before spawning the ASR model load so the
+/// splash is always painted before any heavy work begins.
+pub fn open(cx: &mut App) -> Task<()> {
     let bounds = window_manager::centered_bounds(cx, WIDTH, HEIGHT, false);
     let options = WindowOptions {
         kind: WindowKind::PopUp,
@@ -31,8 +35,10 @@ pub fn open(cx: &mut App) {
         is_minimizable: false,
         ..Default::default()
     };
-    cx.open_window(options, |_, cx| cx.new(Splash::new))
-        .detach_and_log_err(cx);
+    let task = cx.open_window(options, |_, cx| cx.new(Splash::new));
+    cx.spawn(async move |_app| {
+        let _ = task.await;
+    })
 }
 
 pub fn close(cx: &mut App) {
@@ -41,14 +47,48 @@ pub fn close(cx: &mut App) {
 
 struct Splash {
     state: Entity<UiState>,
+    opened_at: Instant,
 }
 
 impl Splash {
     fn new(cx: &mut Context<Self>) -> Self {
         let state = cx.global::<GlobalUiState>().0.clone();
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state }
+        // Repaint periodically so the smoothed progress bar keeps moving even
+        // while the model loader blocks inside a single native call.
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                let still_loading = cx.update(|cx| {
+                    this.update(cx, |splash, cx| {
+                        let loading = splash.state.read(cx).loading;
+                        cx.notify();
+                        loading
+                    })
+                });
+                if !still_loading.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self {
+            state,
+            opened_at: Instant::now(),
+        }
     }
+}
+
+/// The ASR runtime opens the 1.5 GB model in one blocking call, so the real
+/// progress callback stays at 30 % until it returns. Advance the displayed bar
+/// smoothly toward the next real milestone instead of appearing frozen.
+fn display_progress(real: f32, status: &str, elapsed_sec: f32) -> f32 {
+    if (0.29..0.74).contains(&real) && status.contains("推理引擎") {
+        return (0.30 + 0.40 * (1.0 - (-elapsed_sec * 1.1).exp())).min(0.72);
+    }
+    real.clamp(0.0, 1.0)
 }
 
 impl Render for Splash {
@@ -59,7 +99,11 @@ impl Render for Splash {
         let _ = window;
 
         let state = self.state.read(cx).clone();
-        let progress = state.loading_progress.clamp(0.0, 1.0);
+        let progress = display_progress(
+            state.loading_progress,
+            &state.loading_status,
+            self.opened_at.elapsed().as_secs_f32(),
+        );
         let percent = (progress * 100.0).round() as u32;
 
         div()
@@ -158,7 +202,7 @@ impl Render for Splash {
                 div()
                     .text_xs()
                     .text_color(rgb(theme::MUTED))
-                    .child("正在加载内置 Qwen3-ASR-1.7B 与 Silero VAD，无需联网"),
+                    .child("内置 Qwen3-ASR-1.7B / Silero VAD · 无需联网"),
             )
     }
 }

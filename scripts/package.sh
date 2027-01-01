@@ -63,6 +63,13 @@ if [ "$OS" = "Darwin" ]; then
 </dict>
 </plist>
 PLIST
+  # Sign the bundle with a stable ad-hoc identity matching CFBundleIdentifier.
+  # Without an explicit bundle signature, macOS derives the identity from the
+  # raw Mach-O ("capmate"), which conflicts with Info.plist and makes TCC
+  # screen-recording grants inconsistent across rebuilds.
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - --identifier local.capmate.app "$APP" >/dev/null 2>&1 || true
+  fi
   echo "Packaged: $APP (v$VERSION)"
 else
   PORTABLE="$DIST/capmate"

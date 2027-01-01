@@ -107,3 +107,44 @@ fn run(
     }
     Ok((output.to_path_buf(), Some(size)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::VideoPacket;
+    use crossbeam_channel::bounded;
+
+    #[test]
+    fn encoder_finalizes_when_senders_drop() {
+        let dir = std::env::temp_dir().join(format!("capmate-encoder-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let output = dir.join("out.mp4");
+        let (tx, rx) = bounded::<VideoPacket>(4);
+        let encoding = VideoEncoding {
+            fps: 10,
+            crf: 28,
+            preset: "ultrafast".into(),
+        };
+        let handle = spawn(output.clone(), rx, encoding);
+        let mut ns = 0_i64;
+        for _ in 0..10 {
+            ns += 100_000_000;
+            tx.send(VideoPacket {
+                width: 64,
+                height: 64,
+                stream_time_ns: ns,
+                pix_fmt: "bgra",
+                pixels: vec![128; 64 * 64 * 4],
+            })
+            .unwrap();
+        }
+        // The encoder must see EOF and let FFmpeg finalize the moov atom.
+        drop(tx);
+        let (path, size) = handle.join().expect("encoder thread").unwrap();
+        assert_eq!(path, output);
+        assert_eq!(size, Some((64, 64)));
+        assert!(std::fs::metadata(&output).unwrap().len() > 0);
+        let _ = std::fs::remove_file(&output);
+        let _ = std::fs::remove_dir(&dir);
+    }
+}

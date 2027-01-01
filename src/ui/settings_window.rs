@@ -15,14 +15,14 @@ pub fn open(cx: &mut App, session: Session) {
     if SETTINGS_OPEN.swap(true, Ordering::SeqCst) {
         return;
     }
-    let bounds = about_window::centered_bounds(cx, px(720.), px(580.));
+    let bounds = about_window::centered_bounds(cx, px(720.), px(760.));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("设置 · Capmate".into()),
             ..Default::default()
         }),
-        window_min_size: Some(size(px(620.), px(460.))),
+        window_min_size: Some(size(px(620.), px(520.))),
         ..Default::default()
     };
     gpui_kit::open_window(options, cx, move |_, cx| {

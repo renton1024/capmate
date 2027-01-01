@@ -44,20 +44,27 @@ fn main() {
                 cx,
             );
             let sink = EventSink::new(cx);
-            // Show the splash before spawning the model-loading ASR thread.
-            ui::open_splash(cx);
-            let session = Session::new(sink.clone());
+            // Show the splash first and wait for the native window to exist
+            // before spawning the model-loading ASR thread. Otherwise a warm
+            // model cache can finish loading before the splash paints at all.
+            let splash_ready = ui::open_splash(cx);
+            cx.spawn(async move |app| {
+                let _ = splash_ready.await;
+                app.update(|cx| {
+                    let session = Session::new(sink.clone());
+                    actions::register(cx, session.clone());
 
-            actions::register(cx, session.clone());
+                    let hotkey_session = session.clone();
+                    match hotkey::register(move || hotkey_session.toggle()) {
+                        Ok(manager) => cx.set_global(HotkeyGuard(manager)),
+                        Err(err) => sink.update(|s| {
+                            s.error = Some(format!("全局快捷键注册失败：{err}（仍可点击按钮控制）"))
+                        }),
+                    }
 
-            let hotkey_session = session.clone();
-            match hotkey::register(move || hotkey_session.toggle()) {
-                Ok(manager) => cx.set_global(HotkeyGuard(manager)),
-                Err(err) => sink.update(|s| {
-                    s.error = Some(format!("全局快捷键注册失败：{err}（仍可点击按钮控制）"))
-                }),
-            }
-
-            ui::open_windows(cx, session);
+                    ui::open_windows(cx, session);
+                });
+            })
+            .detach();
         });
 }

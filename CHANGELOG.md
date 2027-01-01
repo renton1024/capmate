@@ -2,6 +2,17 @@
 
 All notable changes to Capmate are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Fixed several clipped UI edges: the third item of the audio source popup menu, the video encoding card in Settings → Recording, the Splash footer text, header icon buttons pressing against their borders, main-window height when both error and notice banners are shown, and long lines overflowing the history/subtitle panels.
+- Fixed startup Splash timing: the native splash window is created before model loading begins, stays visible for at least 900 ms, and advances its displayed progress smoothly during blocking model initialization.
+- Fixed repeated macOS screen-recording permission prompts: preflight before enumerating sources, a single authorization request, Chinese guidance with a one-click **Open System Settings** button, and a consistent ad-hoc bundle identifier (`local.capmate.app`).
+- Fixed recording stop hanging on "Saving…": release the retained video sender before joining the FFmpeg encoder, add a 20 s encoder timeout fallback, and add a regression test (`encoder_finalizes_when_senders_drop`).
+
+### Changed
+- Refreshed both READMEs and interface screenshots to match the current UI, and documented macOS 15+ split Screen & System Audio Recording / System Audio Only permissions.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added

@@ -10,11 +10,14 @@ use crate::{
     },
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Pixels, TitlebarOptions,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Pixels, Task, TitlebarOptions,
     WindowBounds, WindowOptions, point, px, size,
 };
+use std::time::{Duration, Instant};
 
 pub const MAIN_WIDTH: f32 = 420.;
+/// Keep the splash visible long enough to be perceived even on a warm cache.
+const MIN_SPLASH_VISIBLE: Duration = Duration::from_millis(900);
 
 /// Handles of the switchable windows. The subtitle overlay always stays open.
 #[derive(Default)]
@@ -23,36 +26,79 @@ pub struct WindowHandles {
     pub mini: Option<AnyWindowHandle>,
     pub generation: u64,
     pub main_opened: bool,
+    pub splash_opened_at: Option<Instant>,
+    pub finish_pending: bool,
 }
 
 impl Global for WindowHandles {}
 
-pub fn open_splash(cx: &mut App) {
-    splash_window::open(cx);
+pub fn open_splash(cx: &mut App) -> Task<()> {
+    cx.set_global(WindowHandles::default());
+    cx.global_mut::<WindowHandles>().splash_opened_at = Some(Instant::now());
+    splash_window::open(cx)
 }
 
 pub fn open_windows(cx: &mut App, session: Session) {
-    cx.set_global(WindowHandles::default());
     cx.set_global(menus::MenuHandles::default());
     cx.set_global(SessionHandle(session.clone()));
+    cx.global_mut::<WindowHandles>()
+        .splash_opened_at
+        .get_or_insert_with(Instant::now);
 
     let state = cx.global::<GlobalUiState>().0.clone();
     let s = session.clone();
     cx.observe(&state, move |entity: Entity<UiState>, cx: &mut App| {
-        if !entity.read(cx).loading && !cx.global::<WindowHandles>().main_opened {
-            splash_window::close(cx);
-            menus::close_all(cx);
-            open_main(cx, s.clone());
+        if !entity.read(cx).loading {
+            finish_startup(cx, s.clone());
         }
     })
     .detach();
 
-    // Already ready (e.g. cached fast load): open immediately.
-    if !state.read(cx).loading {
-        splash_window::close(cx);
-        open_main(cx, session.clone());
-    }
+    finish_startup(cx, session.clone());
     subtitle_window::open(cx, SessionHandle(session));
+}
+
+/// Dismiss the splash and open the main window once the model is ready and the
+/// splash has been on screen for at least `MIN_SPLASH_VISIBLE`.
+fn finish_startup(cx: &mut App, session: Session) {
+    let (main_opened, finish_pending, elapsed) = {
+        let handles = cx.global::<WindowHandles>();
+        (
+            handles.main_opened,
+            handles.finish_pending,
+            handles
+                .splash_opened_at
+                .map(|started| started.elapsed())
+                .unwrap_or(MIN_SPLASH_VISIBLE),
+        )
+    };
+    if main_opened || finish_pending {
+        return;
+    }
+    if elapsed >= MIN_SPLASH_VISIBLE {
+        splash_window::close(cx);
+        menus::close_all(cx);
+        open_main(cx, session);
+        return;
+    }
+
+    cx.global_mut::<WindowHandles>().finish_pending = true;
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    std::thread::Builder::new()
+        .name("capmate-splash-hold".into())
+        .spawn(move || {
+            std::thread::sleep(MIN_SPLASH_VISIBLE.saturating_sub(elapsed));
+            let _ = tx.try_send(());
+        })
+        .expect("spawn splash hold");
+    cx.spawn(async move |app| {
+        let _ = rx.recv().await;
+        app.update(|cx| {
+            cx.global_mut::<WindowHandles>().finish_pending = false;
+            finish_startup(cx, session);
+        });
+    })
+    .detach();
 }
 
 /// Restore (or open) the full main window and dismiss the mini window.
@@ -63,7 +109,7 @@ pub fn open_main(cx: &mut App, session: Session) {
     cx.global_mut::<WindowHandles>().main_opened = true;
 
     let s = session.settings();
-    let height = main_window::content_height(!s.transcript_collapsed, false);
+    let height = main_window::content_height(!s.transcript_collapsed, 0);
     let bounds = centered_bounds(cx, MAIN_WIDTH, height, false);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -92,6 +92,7 @@ impl Render for SubtitleOverlay {
 /// lines of height so short sentences never make the text jump vertically.
 fn subtitle_lines(state: &UiState) -> Div {
     let mut lines = div()
+        .w_full()
         .flex()
         .flex_col()
         .gap_1()

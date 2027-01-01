@@ -23,8 +23,12 @@ use std::{
 pub(super) struct ActiveSession {
     stop: Arc<AtomicBool>,
     audio_stop: Arc<AtomicBool>,
+    /// Extra WAV senders kept for audio-source hot-swap; must be dropped before
+    /// joining the WAV writer on stop.
     audio_out: Vec<Sender<AudioChunk>>,
-    _video_tx: Option<Sender<VideoPacket>>,
+    /// Extra video sender kept for the capture thread; must be dropped before
+    /// joining the video encoder on stop.
+    video_tx: Option<Sender<VideoPacket>>,
     audio: Option<JoinHandle<Result<()>>>,
     wav: Option<JoinHandle<Result<PathBuf>>>,
     video: Option<JoinHandle<Result<()>>>,
@@ -162,9 +166,27 @@ impl Runner {
     }
 
     fn refresh_sources_with_prompt(&self) -> Result<()> {
+        // macOS: preflight before enumerating. pinray::enumerate_sources()
+        // calls CGRequestScreenCaptureAccess() on every invocation, which made
+        // the picker re-request permission on each click and surface a raw
+        // English "user denied" error. Ask at most once per explicit action.
+        if !sources::screen_capture_authorized() {
+            let granted = sources::request_screen_capture();
+            self.sink.update(|s| {
+                s.sources.clear();
+                s.selected = None;
+                if !granted {
+                    s.error = Some(sources::PERMISSION_HINT.into());
+                }
+            });
+            return Ok(());
+        }
         let options = sources::list()?;
         self.sink.update(|s| {
             s.sources = options.clone();
+            if s.error.as_deref() == Some(sources::PERMISSION_HINT) {
+                s.error = None;
+            }
             if s.selected.is_none() {
                 s.selected = options.first().cloned();
             }
@@ -183,6 +205,9 @@ impl Runner {
         }
         let settings = self.sink.settings();
         let with_video = state.record_video && settings.save_video;
+        if with_video && !sources::screen_capture_authorized() {
+            anyhow::bail!("{}", sources::PERMISSION_HINT);
+        }
         let target = if with_video {
             if state.selected.is_none() && state.sources.is_empty() {
                 self.refresh_sources_with_prompt()?;
@@ -262,7 +287,7 @@ impl Runner {
             stop,
             audio_stop,
             audio_out,
-            _video_tx: video_tx,
+            video_tx,
             audio,
             wav,
             video: video_thread,
@@ -301,6 +326,10 @@ impl Runner {
         {
             tracing::warn!(?err, "video capture ended with error");
         }
+        // Drop the session-owned video sender before joining the encoder:
+        // video_encoder waits for the frame channel to close before closing
+        // FFmpeg's stdin. Holding this clone forever hangs "Saving" indefinitely.
+        drop(active.video_tx.take());
         let audio_wav = match active.wav.take() {
             Some(handle) => Some(
                 handle
@@ -310,17 +339,35 @@ impl Runner {
             None => None,
         };
         let video_only = match active.encoder.take() {
-            Some(handle) => match handle.join() {
-                Ok(Ok((path, _))) => Some(path),
-                Ok(Err(err)) => {
-                    tracing::warn!(?err, "video encoder ended with error");
-                    self.sink.update(|s| {
-                        s.error = Some(format!("视频编码失败，已保留音频与转写文本：{err:#}"))
+            Some(handle) => {
+                // Never let a stalled FFmpeg leave the UI stuck in "Saving"
+                // forever: audio and transcript must still be finalized.
+                let (done_tx, done_rx) = bounded::<Result<video_encoder::EncoderResult>>(1);
+                let _ = std::thread::Builder::new()
+                    .name("capmate-encoder-wait".into())
+                    .spawn(move || {
+                        let _ = done_tx.send(handle.join().unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!("video encoder thread panicked"))
+                        }));
                     });
-                    None
+                match done_rx.recv_timeout(Duration::from_secs(20)) {
+                    Ok(Ok((path, _))) => Some(path),
+                    Ok(Err(err)) => {
+                        tracing::warn!(?err, "video encoder ended with error");
+                        self.sink.update(|s| {
+                            s.error = Some(format!("视频编码失败，已保留音频与转写文本：{err:#}"))
+                        });
+                        None
+                    }
+                    Err(_) => {
+                        tracing::error!("video encoder timed out while saving");
+                        self.sink.update(|s| {
+                            s.error = Some("视频编码超时，已保留音频与转写文本".into())
+                        });
+                        None
+                    }
                 }
-                Err(_) => None,
-            },
+            }
             None => None,
         };
 

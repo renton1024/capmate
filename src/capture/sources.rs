@@ -20,9 +20,52 @@ pub fn screen_capture_authorized() -> bool {
     true
 }
 
+/// Trigger the macOS screen-recording permission dialog once, returning whether
+/// access is granted. Used only on an explicit user action (opening the picker).
+#[cfg(target_os = "macos")]
+pub fn request_screen_capture() -> bool {
+    unsafe extern "C" {
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    unsafe { CGRequestScreenCaptureAccess() }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_screen_capture() -> bool {
+    true
+}
+
+/// Open the OS privacy pane where screen-recording permission is granted.
+pub fn open_privacy_settings() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "ms-settings:privacy-screen"])
+        .spawn();
+    #[cfg(target_os = "linux")]
+    let _ = ();
+}
+
+/// Actionable hint shown when ScreenCaptureKit refuses to enumerate.
+pub const PERMISSION_HINT: &str = "屏幕录制权限未生效：请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中移除旧的 Capmate 条目并重新开启，然后退出并重新打开 Capmate";
+
 pub fn list() -> Result<Vec<CaptureOption>> {
     let mut options = Vec::new();
-    for source in pinray::enumerate_sources()? {
+    let sources = pinray::enumerate_sources().map_err(|err| {
+        let text = err.to_string();
+        if text.contains("denied screen recording")
+            || text.contains("screen recording permission")
+            || text.contains("not authorized")
+        {
+            anyhow::anyhow!("{PERMISSION_HINT}")
+        } else {
+            anyhow::Error::from(err)
+        }
+    })?;
+    for source in sources {
         match source {
             CaptureSource::Display(d) => {
                 let label = if d.is_primary {
